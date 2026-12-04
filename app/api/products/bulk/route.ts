@@ -4,7 +4,7 @@ import { cookies } from "next/headers";
 import { supabaseServer } from "@/lib/supabase-server";
 import { verifySessionToken } from "@/lib/session";
 
-type UserRole = "ADMIN" | "MANAGER" | "USER";
+type UserRole = "ADMIN" | "MANAGER" | "USER" | "WAREHOUSE";
 
 type CurrentUser = {
   id: string;
@@ -130,7 +130,7 @@ function canInsertForUser(
     return true;
   }
 
-  if (currentUser.role === "USER") {
+  if (currentUser.role === "USER" || currentUser.role === "WAREHOUSE") {
     return targetUser.id === currentUser.id;
   }
 

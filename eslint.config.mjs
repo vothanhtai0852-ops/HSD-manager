@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Third-party skills contain browser demos and scripts outside app source.
+    ".agents/**",
   ]),
 ]);
 

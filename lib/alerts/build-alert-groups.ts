@@ -10,7 +10,8 @@ export type AlertReason =
 type UserRole =
   | "ADMIN"
   | "MANAGER"
-  | "USER";
+  | "USER"
+  | "WAREHOUSE";
 
 type ProductRow = {
   id: string;

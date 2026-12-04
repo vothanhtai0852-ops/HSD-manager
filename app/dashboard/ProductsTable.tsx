@@ -489,7 +489,7 @@ export default function ProductsTable() {
     const timer = window.setTimeout(() => {
       setDebouncedSearch(search.trim());
       setPage(1);
-    }, 180);
+    }, 120);
 
     return () => window.clearTimeout(timer);
   }, [search]);
@@ -630,6 +630,17 @@ export default function ProductsTable() {
     setPageSize(Number(event.target.value));
     setPage(1);
   }
+
+  const handleProductChanged = useCallback((change: { id: string; action: "update" | "delete"; product?: Partial<Product> }) => {
+    if (change.action === "delete") {
+      setProducts((current) => current.filter((item) => item.id !== change.id));
+      setSelectedIds((current) => { const next = new Set(current); next.delete(change.id); return next; });
+      setTotal((current) => Math.max(0, current - 1));
+    } else if (change.product) {
+      setProducts((current) => current.map((item) => item.id === change.id ? { ...item, ...change.product } : item));
+    }
+    void loadProducts();
+  }, [loadProducts]);
 
   function clearFilters() {
     setSelectedIds(new Set());
@@ -1090,7 +1101,7 @@ export default function ProductsTable() {
           `Nhập xong. Thành công: ${data.successCount ?? 0}, lỗi: ${data.failedCount ?? 0}.`
       );
 
-      await loadProducts();
+      void loadProducts();
     } catch (err) {
       setImportError(
         err instanceof Error ? err.message : "Không thể nhập hàng loạt."
@@ -1422,7 +1433,7 @@ export default function ProductsTable() {
                 </div>
 
                 <div className="col-span-2 flex items-center justify-end border-t border-slate-200 px-3 py-2.5 xl:col-span-1 xl:justify-center xl:border-t-0">
-                  <ProductActions product={product} onChanged={loadProducts} />
+                  <ProductActions product={product} onChanged={handleProductChanged} />
                 </div>
               </article>
             ))}

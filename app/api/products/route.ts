@@ -735,9 +735,7 @@ export async function GET(request: Request) {
 
     if (
 
-      currentUser.role ===
-
-      "USER"
+      (currentUser.role === "USER" || currentUser.role === "WAREHOUSE")
 
     ) {
 
@@ -1852,9 +1850,7 @@ export async function GET(request: Request) {
 
           if (
 
-            currentUser.role ===
-
-            "USER"
+            (currentUser.role === "USER" || currentUser.role === "WAREHOUSE")
 
           ) {
 
@@ -3370,9 +3366,7 @@ export async function POST(
 
     if (
 
-      currentUser.role ===
-
-        "USER" &&
+      (currentUser.role === "USER" || currentUser.role === "WAREHOUSE") &&
 
       targetUser.id !==
 

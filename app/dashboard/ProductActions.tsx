@@ -25,7 +25,7 @@ type Product = {
 
 type Props = {
   product: Product;
-  onChanged: () => void;
+  onChanged: (change: { id: string; action: "update" | "delete"; product?: Partial<Product> }) => void;
 };
 
 function isoToVietnamDate(value: string | null): string {
@@ -189,7 +189,7 @@ export default function ProductActions({
 
       setEditing(false);
       setError("");
-      onChanged();
+      onChanged({ id: product.id, action: "update", product: data.product });
     } catch (err) {
       setError(
         err instanceof Error
@@ -219,7 +219,7 @@ export default function ProductActions({
 
       setDeleteOpen(false);
       setError("");
-      onChanged();
+      onChanged({ id: product.id, action: "delete" });
     } catch (err) {
       setError(
         err instanceof Error

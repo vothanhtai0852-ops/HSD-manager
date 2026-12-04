@@ -11,7 +11,7 @@ import { verifySessionToken } from "@/lib/session";
 type CurrentUser = {
   id: string;
   username: string;
-  role: "ADMIN" | "MANAGER" | "USER";
+  role: "ADMIN" | "MANAGER" | "USER" | "WAREHOUSE";
   active: boolean;
 };
 
@@ -280,7 +280,7 @@ async function canManageProduct(
   // USER: chỉ sản phẩm của mình
 
   if (
-    currentUser.role === "USER"
+    (currentUser.role === "USER" || currentUser.role === "WAREHOUSE")
   ) {
     return (
       productUserId ===

@@ -12,7 +12,8 @@ import { verifySessionToken } from "@/lib/session";
 type UserRole =
   | "ADMIN"
   | "MANAGER"
-  | "USER";
+  | "USER"
+  | "WAREHOUSE";
 
 type CurrentUser = {
   id: string;
@@ -693,7 +694,8 @@ export async function POST(
     if (
       role !== "ADMIN" &&
       role !== "MANAGER" &&
-      role !== "USER"
+      role !== "USER" &&
+      role !== "WAREHOUSE"
     ) {
       return NextResponse.json(
         {

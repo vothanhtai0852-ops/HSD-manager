@@ -90,7 +90,7 @@ export default function ScanBarcodeClient({
 }: {
   username: string;
   userId: string;
-  role: "ADMIN" | "MANAGER" | "USER";
+  role: "ADMIN" | "MANAGER" | "USER" | "WAREHOUSE";
   displayName: string;
 }) {
   const [sessions, setSessions] = useState<ScanSession[]>([]);
@@ -143,6 +143,16 @@ export default function ScanBarcodeClient({
     return (json.sessions || []) as ScanSession[];
   }, []);
 
+  const applySessionSnapshot = useCallback((nextSession: ScanSession, nextItems: ScanItem[]) => {
+    activeSessionIdRef.current = nextSession.id;
+    setSession(nextSession);
+    setItems(nextItems);
+    confirmedQuantitiesRef.current = Object.fromEntries(nextItems.map((item) => [item.product_code, item.quantity]));
+    pendingCountsRef.current = {};
+    setPendingCounts({});
+    setEdits(Object.fromEntries(nextItems.map((item) => [item.id, { quantity: String(item.quantity) }])));
+  }, []);
+
   const loadSession = useCallback(async (id: string) => {
     const response = await fetch(`/api/scan/${id}`, {
       cache: "no-store",
@@ -156,24 +166,8 @@ export default function ScanBarcodeClient({
       throw new Error(json.error || `Không tải được phiên (HTTP ${response.status}).`);
     }
 
-    activeSessionIdRef.current = id;
-    setSession(json.session);
-    setItems(json.items || []);
-    confirmedQuantitiesRef.current = Object.fromEntries(
-      (json.items || []).map((item: ScanItem) => [item.product_code, item.quantity])
-    );
-    pendingCountsRef.current = {};
-    setPendingCounts({});
-
-    setEdits(
-      Object.fromEntries(
-        (json.items || []).map((item: ScanItem) => [
-          item.id,
-          { quantity: String(item.quantity) },
-        ])
-      )
-    );
-  }, []);
+    applySessionSnapshot(json.session, json.items || []);
+  }, [applySessionSnapshot]);
 
   useEffect(() => {
     if (!sessionPanelOpen) return;
@@ -229,30 +223,23 @@ export default function ScanBarcodeClient({
       json.session,
       ...old.filter((row) => row.id !== json.session.id),
     ]);
-    await loadSession(json.session.id);
+    applySessionSnapshot(json.session, json.items || []);
 
     setMessage("Đã tạo phiên kiểm hàng mới.");
     setError("");
-  }, [loadSession]);
+  }, [applySessionSnapshot]);
 
   useEffect(() => {
     let cancelled = false;
 
     (async () => {
       try {
-        const list = await loadSessions();
-
+        const response = await fetch("/api/scan?initialize=1", { method: "POST" });
+        const json = await readApiResponse(response);
+        if (!response.ok) throw new Error(json.error || "Không khởi tạo được phiên kiểm hàng.");
         if (cancelled) return;
-
-        const ownActive = list.find(
-          (row) => row.status === "DRAFT" && row.user_id === userId
-        );
-
-        if (ownActive) {
-          await loadSession(ownActive.id);
-        } else {
-          await createSession();
-        }
+        applySessionSnapshot(json.session, json.items || []);
+        setSessions(json.sessions || [json.session]);
       } catch (err) {
         if (!cancelled) {
           setError(
@@ -269,7 +256,7 @@ export default function ScanBarcodeClient({
     return () => {
       cancelled = true;
     };
-  }, [createSession, loadSession, loadSessions, userId]);
+  }, [applySessionSnapshot]);
 
   const stopCamera = useCallback(() => {
     cameraControlsRef.current?.stop();
@@ -294,32 +281,6 @@ export default function ScanBarcodeClient({
     setCameraOn(false);
     setCameraVisible(false);
     window.setTimeout(() => manualInputRef.current?.focus(), 0);
-  }, []);
-
-  const refocusCamera = useCallback(() => {
-    const video = videoRef.current;
-    const stream = video?.srcObject as MediaStream | null;
-    const track = stream?.getVideoTracks()[0];
-    const capabilities = track?.getCapabilities?.() as
-      | (MediaTrackCapabilities & { focusMode?: string[] })
-      | undefined;
-
-    if (!track || !capabilities?.focusMode?.includes("single-shot")) {
-      setCameraError("Thiết bị không hỗ trợ lấy nét lại bằng trình duyệt. Hãy đưa mã gần camera hơn và giữ yên.");
-      return;
-    }
-
-    setCameraError("");
-    void track
-      .applyConstraints({ advanced: [{ focusMode: "single-shot" } as MediaTrackConstraintSet] })
-      .then(() => {
-        window.setTimeout(() => {
-          if (track.readyState === "live" && capabilities.focusMode?.includes("continuous")) {
-            void track.applyConstraints({ advanced: [{ focusMode: "continuous" } as MediaTrackConstraintSet] }).catch(() => {});
-          }
-        }, 900);
-      })
-      .catch(() => setCameraError("Không thể lấy nét lại. Hãy lau ống kính, đưa mã gần hơn hoặc khởi động lại camera."));
   }, []);
 
   useEffect(
@@ -578,8 +539,8 @@ export default function ScanBarcodeClient({
         audio: false,
         video: {
           facingMode: { ideal: "environment" },
-          width: { ideal: 1920 },
-          height: { ideal: 1080 },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
           frameRate: { ideal: 30, max: 30 },
         },
       };
@@ -652,7 +613,11 @@ export default function ScanBarcodeClient({
         if (track && capabilities?.zoom && capabilities.zoom.min <= 1 && capabilities.zoom.max >= 1) {
           void track.applyConstraints({ advanced: [{ zoom: 1 } as MediaTrackConstraintSet] }).catch(() => {});
         }
-        if (track && capabilities?.focusMode?.includes("continuous")) {
+        // Some Samsung Android cameras (including SM-A556E/DS) do not expose
+        // focusMode through getCapabilities even though they accept the mode.
+        // Request continuous autofocus unconditionally and let the browser
+        // ignore it when the camera does not support the constraint.
+        if (track) {
           void track.applyConstraints({ advanced: [{ focusMode: "continuous" } as MediaTrackConstraintSet] }).catch(() => {});
         }
       }
@@ -993,14 +958,6 @@ async function downloadExcel() {
     0
   );
 
-  if (loading) {
-    return (
-      <section className="scan-card">
-        Đang tải dữ liệu kiểm hàng...
-      </section>
-    );
-  }
-
   return (
     <>
       <header className="scan-topbar dashboard-scan-header">
@@ -1047,7 +1004,13 @@ async function downloadExcel() {
               type="button"
               className="scan-session-module-trigger"
               aria-expanded={sessionPanelOpen}
-              onClick={() => setSessionPanelOpen((open) => !open)}
+              onClick={() => {
+                const nextOpen = !sessionPanelOpen;
+                setSessionPanelOpen(nextOpen);
+                if (nextOpen) {
+                  void loadSessions().catch((err) => setError(err instanceof Error ? err.message : "Không tải được lịch sử."));
+                }
+              }}
               disabled={busy}
             >
               <span>PHIÊN KIỂM / LỊCH SỬ</span>
@@ -1198,8 +1161,6 @@ async function downloadExcel() {
               className={cameraOn ? "scan-video active" : "scan-video"}
               muted
               playsInline
-              onClick={refocusCamera}
-              aria-label="Chạm để lấy nét lại camera"
             />
             {!cameraOn && (
               <div className="scan-camera-placeholder">
@@ -1209,7 +1170,6 @@ async function downloadExcel() {
             )}
             {cameraOn && (
               <div className="scan-camera-actions">
-                <button type="button" onClick={refocusCamera}>Lấy nét lại</button>
                 <button type="button" onClick={stopCamera}>Tắt camera</button>
               </div>
             )}

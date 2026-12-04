@@ -8,7 +8,8 @@ import { verifySessionToken } from "@/lib/session";
 type UserRole =
   | "ADMIN"
   | "MANAGER"
-  | "USER";
+  | "USER"
+  | "WAREHOUSE";
 
 
 type CurrentUser = {

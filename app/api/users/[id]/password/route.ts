@@ -5,7 +5,7 @@ import bcrypt from "bcryptjs";
 import { supabaseServer } from "@/lib/supabase-server";
 import { verifySessionToken } from "@/lib/session";
 
-type UserRole = "ADMIN" | "MANAGER" | "USER";
+type UserRole = "ADMIN" | "MANAGER" | "USER" | "WAREHOUSE";
 
 type CurrentUser = {
   id: string;

@@ -69,10 +69,32 @@ export async function GET() {
   );
 }
 
-export async function POST() {
+export async function POST(request: Request) {
   const auth = await getScanActor();
   if (auth.error) return auth.error;
   const { actor } = auth;
+
+  if (new URL(request.url).searchParams.get("initialize") === "1") {
+    const { data: draft, error: draftError } = await supabaseServer.from("scan_sessions")
+      .select("id, user_id, username_snapshot, status, created_at, completed_at")
+      .eq("user_id", actor.id).eq("status", "DRAFT")
+      .order("created_at", { ascending: false }).limit(1).maybeSingle();
+    if (draftError) {
+      console.error("SCAN_INITIAL_DRAFT_ERROR", draftError);
+      return NextResponse.json({ error: "Không tải được phiên kiểm hàng." }, { status: 500 });
+    }
+    if (draft) {
+      const { data: items, error: itemsError } = await supabaseServer.from("scan_items")
+        .select("id, product_code, product_name, quantity, note, location_note, created_at, updated_at")
+        .eq("session_id", draft.id).order("created_at", { ascending: true });
+      if (itemsError) {
+        console.error("SCAN_INITIAL_ITEMS_ERROR", itemsError);
+        return NextResponse.json({ error: "Không tải được sản phẩm trong phiên." }, { status: 500 });
+      }
+      return NextResponse.json({ session: draft, sessions: [draft], items: items ?? [] }, { headers: { "Cache-Control": "private, no-store" } });
+    }
+  }
+
   const { data, error } = await supabaseServer.from("scan_sessions").insert({
   user_id: actor.id,
   username: actor.username,
@@ -83,5 +105,5 @@ export async function POST() {
     console.error("SCAN_CREATE_ERROR", error);
     return NextResponse.json({ error: "Không tạo được phiên kiểm hàng." }, { status: 500 });
   }
-  return NextResponse.json({ session: data }, { status: 201 });
+  return NextResponse.json({ session: data, items: [], sessions: [data] }, { status: 201, headers: { "Cache-Control": "private, no-store" } });
 }

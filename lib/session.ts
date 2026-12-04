@@ -11,7 +11,7 @@ const secretKey = new TextEncoder().encode(secret);
 export type SessionPayload = {
   userId: string;
   username: string;
-  role: "ADMIN" | "MANAGER" | "USER";
+  role: "ADMIN" | "MANAGER" | "USER" | "WAREHOUSE";
 };
 
 export async function createSessionToken(
@@ -40,7 +40,8 @@ export async function verifySessionToken(
       (
         payload.role !== "ADMIN" &&
         payload.role !== "MANAGER" &&
-        payload.role !== "USER"
+      payload.role !== "USER" &&
+      payload.role !== "WAREHOUSE"
       )
     ) {
       return null;

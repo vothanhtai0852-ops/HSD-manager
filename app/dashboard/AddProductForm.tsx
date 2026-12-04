@@ -6,6 +6,7 @@ import {
   useState,
   type FormEvent,
 } from "react";
+import { BrowserMultiFormatReader } from "@zxing/browser";
 
 import {
   normalizeVietnamDateInput,
@@ -20,6 +21,10 @@ type CatalogItem = {
 };
 
 export default function AddProductForm() {
+  const scanVideoRef = useRef<HTMLVideoElement>(null);
+  const scanControlsRef = useRef<{ stop: () => void } | null>(null);
+  const [scanOpen, setScanOpen] = useState(false);
+  const [scanError, setScanError] = useState("");
   const [productCode, setProductCode] = useState("");
   const [productName, setProductName] = useState("");
   const [productSuggestions, setProductSuggestions] = useState<CatalogItem[]>([]);
@@ -40,6 +45,47 @@ export default function AddProductForm() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+
+  useEffect(() => () => scanControlsRef.current?.stop(), []);
+
+  async function toggleProductScan() {
+    if (scanControlsRef.current) {
+      scanControlsRef.current.stop();
+      scanControlsRef.current = null;
+      setScanOpen(false);
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || !window.isSecureContext) {
+      setScanError("Quét mã cần quyền camera và kết nối HTTPS.");
+      return;
+    }
+    setScanError("");
+    setScanOpen(true);
+    try {
+      const reader = new BrowserMultiFormatReader(undefined, { delayBetweenScanSuccess: 150 });
+      const controls = await reader.decodeFromConstraints({
+        audio: false,
+        video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+      }, scanVideoRef.current!, (result) => {
+        if (!result) return;
+        setProductCode(result.getText().trim());
+        selectedCode.current = "";
+        controlsStop();
+      });
+      scanControlsRef.current = controls;
+      const track = (scanVideoRef.current?.srcObject as MediaStream | null)?.getVideoTracks()[0];
+      if (track) void track.applyConstraints({ advanced: [{ focusMode: "continuous" } as MediaTrackConstraintSet] }).catch(() => {});
+    } catch (err) {
+      setScanOpen(false);
+      setScanError(err instanceof Error ? err.message : "Không mở được camera để quét mã.");
+    }
+  }
+
+  function controlsStop() {
+    scanControlsRef.current?.stop();
+    scanControlsRef.current = null;
+    setScanOpen(false);
+  }
 
   useEffect(() => {
     const query = productCode.trim().toLowerCase();
@@ -312,6 +358,11 @@ export default function AddProductForm() {
               disabled={loading}
               autoComplete="off"
             />
+            <button type="button" className="secondary-button" onClick={() => void toggleProductScan()} disabled={loading}>
+              {scanOpen ? "Tắt camera" : "Quét mã bằng camera"}
+            </button>
+            <video ref={scanVideoRef} muted playsInline autoPlay hidden={!scanOpen} style={{ width: "100%", maxHeight: 240, objectFit: "cover", marginTop: 8, borderRadius: 10 }} />
+            {scanError && <div className="field-help" role="alert">{scanError}</div>}
 
             {isCodeFocused && productCode.trim().length >= 2 && productSearchLoading && productSuggestions.length === 0 && (
               <div className="field-help">

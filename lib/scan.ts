@@ -6,7 +6,7 @@ import { supabaseServer } from "@/lib/supabase-server";
 export type ScanActor = {
   id: string;
   username: string;
-  role: "ADMIN" | "MANAGER" | "USER";
+  role: "ADMIN" | "MANAGER" | "USER" | "WAREHOUSE";
   active: boolean;
 };
 

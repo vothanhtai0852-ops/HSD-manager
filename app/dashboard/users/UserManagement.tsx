@@ -13,7 +13,8 @@ import UserActions from "./UserActions";
 type UserRole =
   | "ADMIN"
   | "MANAGER"
-  | "USER";
+  | "USER"
+  | "WAREHOUSE";
 
 type UserEmail = {
   id: string;
@@ -793,6 +794,9 @@ export default function UserManagement() {
                 >
                   <option value="USER">
                     USER
+                  </option>
+                  <option value="WAREHOUSE">
+                    WAREHOUSE · Kho
                   </option>
                   <option value="MANAGER">
                     MANAGER

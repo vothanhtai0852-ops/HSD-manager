@@ -8,7 +8,8 @@ import {
 type UserRole =
   | "ADMIN"
   | "MANAGER"
-  | "USER";
+  | "USER"
+  | "WAREHOUSE";
 
 type CurrentUser = {
   id: string;
