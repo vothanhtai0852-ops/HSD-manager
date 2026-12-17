@@ -36,7 +36,7 @@
   --info: #1769aa;
   --info-soft: #eaf3fb;
 
-  --app-font: "Segoe UI", Arial, Helvetica, sans-serif;
+  --app-font: var(--font-poppins), "Poppins", Arial, sans-serif;
 
   --radius-sm: 6px;
   --radius-md: 10px;
@@ -541,6 +541,12 @@ hr {
   display: block;
   margin-bottom: 6px;
   font-weight: 700;
+}
+
+.field-optional {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 400;
 }
 
 .user-create-grid input,
@@ -1447,98 +1453,4 @@ hr {
     max-width: 430px;
     transform: translateX(-50%);
   }
-}
-/* Shared warehouse stock and movement notifications */
-.warehouse-module { margin-top: 20px; padding: 20px; border-radius: 14px; background: var(--surface, #fff); box-shadow: var(--shadow-sm, 0 2px 12px #00000012); }
-.warehouse-module h2 { margin: 18px 0 8px; }
-.warehouse-adjust { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-.warehouse-adjust input { width: 74px; }
-.warehouse-movements { display: grid; gap: 8px; padding-left: 20px; }
-.warehouse-movements span { color: var(--text-secondary); }
-.warehouse-menu-child { position: relative; margin: -1px 0 2px 30px; padding-left: 7px; border-left: 1px solid var(--border); }
-.warehouse-menu-notifications { position: relative; display: grid; width: 100%; grid-template-columns: 18px minmax(0,1fr); align-items: center; column-gap: 9px; min-height: 39px; padding: 7px 9px; border: 0; border-radius: 9px; color: var(--text-secondary); background: transparent; text-align: left; cursor: pointer; }
-.warehouse-menu-notifications svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.warehouse-menu-notifications span { overflow: hidden; font-size: 11px; font-weight: 750; text-overflow: ellipsis; white-space: nowrap; }
-.warehouse-menu-notifications small { grid-column: 2; margin-top: -4px; color: var(--text-muted); font-size: 8px; font-weight: 700; letter-spacing: .04em; }
-.warehouse-menu-notifications:hover, .warehouse-menu-notifications.active { color: var(--kk-red); background: var(--kk-red-soft); }
-.warehouse-bell-panel { position: relative; z-index: 2; width: 100%; max-height: 42vh; overflow: auto; margin-top: 4px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: white; color: #202124; box-shadow: 0 8px 24px #0002; }
-.module-menu-panel.is-collapsed .warehouse-menu-child { width: 44px; margin-left: 0; padding-left: 0; border-left: 0; }
-.module-menu-panel.is-collapsed .warehouse-menu-notifications { display: flex; width: 44px; height: 42px; justify-content: center; padding: 0; }
-.module-menu-panel.is-collapsed .warehouse-menu-notifications span, .module-menu-panel.is-collapsed .warehouse-menu-notifications small { display: none; }
-.warehouse-bell-panel p { margin: 10px 0; padding-bottom: 8px; border-bottom: 1px solid #eee; font-size: 13px; }
-.warehouse-bell-panel small { display: block; color: #6b7280; margin-top: 3px; }
-.warehouse-movement-item { display: block; width: 100%; margin: 8px 0; padding: 9px 8px; border: 0; border-bottom: 1px solid #eee; border-radius: 7px; background: transparent; color: inherit; text-align: left; font: inherit; cursor: pointer; }
-.warehouse-movement-item:hover, .warehouse-movement-item:focus-visible { background: var(--kk-red-soft); outline: none; }
-.warehouse-movement-toast { position: fixed; z-index: 12000; top: 22px; right: 22px; display: grid; grid-template-columns: 38px minmax(0, 1fr) 28px; align-items: start; gap: 12px; width: min(440px, calc(100vw - 32px)); padding: 16px; border: 1px solid var(--border); border-left: 4px solid var(--kk-red); border-radius: 12px; background: #fff; color: var(--text); box-shadow: 0 14px 40px #17203326; animation: warehouse-toast-in .18s ease-out; }
-.warehouse-movement-toast-icon { display: grid; width: 36px; height: 36px; place-items: center; border-radius: 10px; color: var(--kk-red); background: var(--kk-red-soft); }
-.warehouse-movement-toast-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.warehouse-movement-toast strong { font-size: 14px; }
-.warehouse-movement-toast p { margin: 5px 0; font-size: 13px; }
-.warehouse-movement-toast small { color: var(--text-muted); font-size: 12px; }
-.warehouse-movement-toast > button { border: 0; background: transparent; color: var(--text-muted); font-size: 22px; line-height: 1; cursor: pointer; }
-@keyframes warehouse-toast-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: translateY(0); } }
-.warehouse-notification-backdrop { position: fixed; z-index: 15000; inset: 0; display: grid; place-items: center; padding: 24px; background: rgb(20 24 30 / 58%); backdrop-filter: blur(3px); animation: warehouse-backdrop-in .16s ease-out; }
-.warehouse-notification-dialog { display: flex; flex-direction: column; width: min(760px, 100%); max-height: min(620px, calc(100dvh - 48px)); overflow: hidden; border: 1px solid #e1e4e8; border-radius: 14px; background: #fff; color: #202124; box-shadow: 0 24px 80px #0004; animation: warehouse-dialog-in .18s ease-out; }
-.warehouse-notification-dialog > header { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; padding: 22px 24px 16px; border-bottom: 1px solid #eceef1; }
-.warehouse-notification-dialog h2 { margin: 0; font-size: 21px; font-weight: 850; }
-.warehouse-notification-dialog header p { margin: 5px 0 0; color: #68707c; font-size: 13px; }
-.warehouse-notification-dialog header button { width: 36px; height: 36px; border: 1px solid #cbd1d9; border-radius: 9px; background: #fff; color: #202124; font-size: 22px; cursor: pointer; }
-.warehouse-notification-dialog header button:hover { background: #f4f5f7; }
-.warehouse-notification-list { overflow: auto; padding: 8px 24px 20px; }
-.warehouse-notification-entry { display: grid; grid-template-columns: 36px minmax(0, 1fr); align-items: start; gap: 12px; padding: 14px 0; border-bottom: 1px solid #eceef1; }
-.warehouse-notification-mark { display: grid; width: 34px; height: 34px; place-items: center; border-radius: 50%; font-size: 18px; font-weight: 800; }
-.warehouse-notification-mark.is-add { color: #08783b; background: #e8f7ee; }
-.warehouse-notification-mark.is-take { color: var(--kk-red-dark); background: var(--kk-red-soft); }
-.warehouse-notification-entry p { margin: 0 0 5px; font-size: 14px; line-height: 1.45; }
-.warehouse-notification-entry small { color: #68707c; font-size: 12px; }
-.warehouse-notification-empty { padding: 28px 0; color: #68707c; text-align: center; }
-@keyframes warehouse-backdrop-in { from { opacity: 0; } to { opacity: 1; } }
-@keyframes warehouse-dialog-in { from { opacity: 0; transform: translateY(8px) scale(.99); } to { opacity: 1; transform: translateY(0) scale(1); } }
-.warehouse-page { max-width: 1500px; }
-.warehouse-page-header { display: flex; align-items: center; min-height: 112px; margin-bottom: 18px; padding: 18px 20px; border-radius: 14px; color: #fff; background: linear-gradient(100deg, var(--kk-red), var(--kk-red-dark)); box-shadow: var(--shadow-md); }
-.warehouse-page-header > div:first-child { padding-right: 120px; }
-.warehouse-page-brand strong { color: var(--kk-yellow); font-size: 13px; letter-spacing: .12em; }
-.warehouse-page-brand h1 { margin: 3px 0 0; font-size: 24px; font-weight: 900; }
-.warehouse-page-brand p { margin: 2px 0 0; color: #ffffffd9; font-size: 13px; }
-.warehouse-module { padding: 22px; border: 1px solid var(--border); border-radius: 14px; }
-.warehouse-module-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 18px; }
-.warehouse-module-heading h2 { margin: 3px 0 2px; font-size: 20px; font-weight: 850; color: var(--foreground); }
-.warehouse-module-heading p { margin: 0; font-size: 13px; }
-.warehouse-eyebrow { color: var(--kk-red); font-size: 10px; font-weight: 850; letter-spacing: .12em; }
-.warehouse-count { flex: 0 0 auto; padding: 7px 10px; border: 1px solid #f6cacc; border-radius: 99px; color: var(--kk-red-dark); background: var(--kk-red-soft); font-size: 12px; font-weight: 750; }
-.warehouse-search { display: flex; align-items: center; gap: 9px; max-width: 460px; margin: 0 0 14px; padding: 0 12px; border: 1px solid var(--border); border-radius: 9px; background: white; color: var(--text-muted); }
-.warehouse-search:focus-within { border-color: var(--kk-red); box-shadow: 0 0 0 3px #d7192018; }
-.warehouse-search > span { font-size: 20px; }
-.warehouse-search input { width: 100%; min-height: 42px; border: 0; outline: 0; background: transparent; color: var(--foreground); font-size: 13px; }
-.warehouse-table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; }
-.warehouse-table { width: 100%; min-width: 1080px; border-collapse: collapse; text-align: left; }
-.warehouse-table th { padding: 11px 14px; background: var(--table-head); color: var(--table-head-text); font-size: 10px; font-weight: 850; letter-spacing: .06em; text-transform: uppercase; }
-.warehouse-table td { padding: 12px 14px; border-top: 1px solid var(--row-border); font-size: 13px; }
-.warehouse-table tbody tr:hover { background: var(--row-hover); }
-.warehouse-product-name { display: grid; gap: 3px; }
-.warehouse-product-name strong { color: var(--foreground); }
-.warehouse-product-name span,.warehouse-unit { color: var(--text-muted); font-size: 11px; }
-.warehouse-dates { display: grid; gap: 4px; white-space: nowrap; color: var(--foreground); font-size: 12px; font-variant-numeric: tabular-nums; }
-.warehouse-dates span { display: grid; grid-template-columns: 34px auto; gap: 6px; }
-.warehouse-dates b { color: var(--text-muted); font-size: 10px; letter-spacing: .04em; }
-.warehouse-note { display: -webkit-box; max-width: 240px; overflow: hidden; color: var(--text-secondary); font-size: 12px; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.warehouse-location { display: inline-flex; padding: 4px 8px; border-radius: 99px; background: #f1f3f5; color: #49515b; font-size: 11px; font-weight: 700; }
-.warehouse-quantity { color: var(--foreground); font-size: 16px; font-variant-numeric: tabular-nums; }
-.warehouse-unit { margin-left: 5px; }
-.warehouse-adjust { gap: 7px; }
-.warehouse-adjust input { width: 66px; min-height: 36px; border: 1px solid var(--border-strong); border-radius: 7px; padding: 0 8px; text-align: center; font-variant-numeric: tabular-nums; }
-.warehouse-adjust button { min-height: 36px; border: 1px solid var(--border-strong); border-radius: 7px; padding: 0 10px; background: white; color: var(--foreground); font-size: 12px; font-weight: 750; cursor: pointer; transition: background .15s ease, transform .15s ease; }
-.warehouse-adjust button:hover:not(:disabled) { transform: translateY(-1px); }
-.warehouse-adjust .warehouse-take:hover:not(:disabled) { border-color: #ef9a9e; color: var(--kk-red-dark); background: var(--kk-red-soft); }
-.warehouse-adjust .warehouse-add { border-color: var(--kk-red); color: white; background: var(--kk-red); }
-.warehouse-adjust .warehouse-add:hover:not(:disabled) { background: var(--kk-red-dark); }
-.warehouse-adjust button:disabled { cursor: wait; opacity: .6; }
-.warehouse-sync { display: block; margin-top: 5px; color: var(--text-muted); font-size: 10px; }
-.warehouse-empty { display: grid; gap: 5px; padding: 36px 16px; border: 1px dashed var(--border-strong); border-radius: 10px; text-align: center; color: var(--foreground); }
-.warehouse-empty span { color: var(--text-secondary); font-size: 13px; }
-@media (max-width: 600px) {
-  .warehouse-page-header { min-height: 100px; padding: 16px; }
-  .warehouse-module { padding: 16px 12px; }
-  .warehouse-module-heading h2 { font-size: 18px; }
-  .warehouse-count { padding: 6px 8px; font-size: 10px; }
 }

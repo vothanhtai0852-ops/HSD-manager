@@ -11,6 +11,7 @@ import {
 import {
   verifySessionToken,
 } from "@/lib/session";
+import { invalidateUserCaches } from "@/lib/server-data-cache";
 
 type CurrentUser = {
   id: string;
@@ -649,6 +650,8 @@ export async function PATCH(
       }
     }
 
+    invalidateUserCaches(id);
+
     return NextResponse.json({
       success: true,
       message:
@@ -822,6 +825,8 @@ export async function DELETE(
         );
       }
     }
+
+    invalidateUserCaches(id);
 
     return NextResponse.json({
       success: true,

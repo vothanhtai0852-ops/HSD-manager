@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 
 import { supabaseServer } from "@/lib/supabase-server";
 import { verifySessionToken } from "@/lib/session";
+import { invalidateProductsDatasetCache } from "@/lib/server-data-cache";
 
 // ======================================================
 // TYPES
@@ -11,7 +12,7 @@ import { verifySessionToken } from "@/lib/session";
 type CurrentUser = {
   id: string;
   username: string;
-  role: "ADMIN" | "MANAGER" | "USER" | "WAREHOUSE";
+  role: "ADMIN" | "MANAGER" | "USER";
   active: boolean;
 };
 
@@ -280,7 +281,7 @@ async function canManageProduct(
   // USER: chỉ sản phẩm của mình
 
   if (
-    (currentUser.role === "USER" || currentUser.role === "WAREHOUSE")
+    (currentUser.role === "USER")
   ) {
     return (
       productUserId ===
@@ -919,6 +920,8 @@ export async function PATCH(
       );
     }
 
+    invalidateProductsDatasetCache();
+
     // =========================
     // HISTORY
     // =========================
@@ -1106,6 +1109,8 @@ export async function DELETE(
         }
       );
     }
+
+    invalidateProductsDatasetCache();
 
     // =========================
     // HISTORY

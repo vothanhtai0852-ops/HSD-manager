@@ -3,6 +3,16 @@ import { cookies } from "next/headers";
 
 import { supabaseServer } from "@/lib/supabase-server";
 import { verifySessionToken } from "@/lib/session";
+import {
+  invalidateCatalogSearchIndex,
+  warmCatalogSearchIndex,
+} from "@/lib/catalog-search-index";
+import {
+  getCachedCatalogActiveCount,
+  getCachedUserById,
+  invalidateCatalogCountCache,
+  invalidateProductsDatasetCache,
+} from "@/lib/server-data-cache";
 
 type AdminUser = {
   id: string;
@@ -72,13 +82,10 @@ async function getAdmin(): Promise<
     };
   }
 
-  const { data, error } = await supabaseServer
-    .from("users")
-    .select("id, username, role, active")
-    .eq("id", session.userId)
-    .maybeSingle();
-
-  if (error) {
+  let data = null;
+  try {
+    data = await getCachedUserById(session.userId);
+  } catch (error) {
     console.error("CATALOG_IMPORT_USER_ERROR:", error);
 
     return {
@@ -123,14 +130,13 @@ export async function GET() {
     return auth.error;
   }
 
-  const { count, error } = await supabaseServer
-    .from("product_catalog")
-    .select("id", {
-      count: "exact",
-      head: true,
+  try {
+    const catalogCount = await getCachedCatalogActiveCount();
+    return NextResponse.json({
+      success: true,
+      catalogCount,
     });
-
-  if (error) {
+  } catch (error) {
     console.error("CATALOG_IMPORT_COUNT_ERROR:", error);
 
     return NextResponse.json(
@@ -138,11 +144,6 @@ export async function GET() {
       { status: 500 }
     );
   }
-
-  return NextResponse.json({
-    success: true,
-    catalogCount: count ?? 0,
-  });
 }
 
 export async function POST(request: Request) {
@@ -401,6 +402,11 @@ export async function POST(request: Request) {
         { status: 500 }
       );
     }
+
+    invalidateCatalogCountCache();
+    invalidateProductsDatasetCache();
+    invalidateCatalogSearchIndex();
+    void warmCatalogSearchIndex();
 
     return NextResponse.json({
       success: true,

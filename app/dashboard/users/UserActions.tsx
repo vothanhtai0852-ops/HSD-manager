@@ -9,7 +9,7 @@ type UserRole =
   | "ADMIN"
   | "MANAGER"
   | "USER"
-  | "WAREHOUSE";
+ ;
 
 type CurrentUser = {
   id: string;

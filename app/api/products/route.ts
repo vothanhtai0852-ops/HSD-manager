@@ -9,6 +9,12 @@ import { supabaseServer } from "@/lib/supabase-server";
 import { verifySessionToken } from "@/lib/session";
 
 import { getProductStatus, calculateThresholdDate } from "@/lib/product-status";
+import {
+  getCachedAlertConfigs,
+  getCachedProductsDataset,
+  getCachedUserById,
+  invalidateProductsDatasetCache,
+} from "@/lib/server-data-cache";
 
 
 
@@ -236,101 +242,11 @@ export async function GET(request: Request) {
 
     // ==================================================
 
-
-
-    // Fetch thresholds in parallel with the current-user request.
-    const alertConfigsPromise = supabaseServer
-      .from("alert_configs")
-      .select("user_id, threshold_percent")
-      .eq("active", true)
-      .then((result) => result);
-
-    const {
-
-      data: currentUser,
-
-      error: userError,
-
-    } =
-
-      await supabaseServer
-
-        .from("users")
-
-        .select(
-
-          `
-
-            id,
-
-            username,
-
-            display_name,
-
-            role,
-
-            active
-
-          `
-
-        )
-
-        .eq(
-
-          "id",
-
-          session.userId
-
-        )
-
-        .maybeSingle();
-
-
-
-
-
-    if (userError) {
-
-      console.error(
-
-        "PRODUCTS_USER_ERROR:",
-
-        userError
-
-      );
-
-
-
-      return NextResponse.json(
-
-        {
-
-          error:
-
-            "Không thể kiểm tra tài khoản.",
-
-        },
-
-        {
-
-          status: 500,
-
-        }
-
-      );
-
-    }
-
-
-
-
+    const currentUser = await getCachedUserById(session.userId);
 
     if (
-
       !currentUser ||
-
       !currentUser.active
-
     ) {
 
       return NextResponse.json(
@@ -651,712 +567,19 @@ export async function GET(request: Request) {
 
 
 
-    // ==================================================
-
-    // USER SCOPE
-
-    // ==================================================
-
-
+    const vietnamToday = getVietnamToday();
+    const todayStartIso = new Date(`${vietnamToday}T00:00:00+07:00`).toISOString();
+    const tomorrowDate = new Date(Date.parse(`${vietnamToday}T00:00:00Z`) + 86400000);
+    const tomorrowIsoDate = `${tomorrowDate.getUTCFullYear()}-${String(tomorrowDate.getUTCMonth() + 1).padStart(2, "0")}-${String(tomorrowDate.getUTCDate()).padStart(2, "0")}`;
+    const tomorrowStartIso = new Date(`${tomorrowIsoDate}T00:00:00+07:00`).toISOString();
 
     type FilterUser = {
-
       id: string;
-
       username: string;
-
       display_name: string | null;
-
       role: string;
-
       active: boolean;
-
     };
-
-
-
-
-
-    let filterUsers:
-
-      FilterUser[] = [];
-
-
-
-
-
-    /*
-
-     * null = ADMIN xem toàn bộ
-
-     */
-
-
-
-    let allowedUserIds:
-
-      string[] | null = null;
-
-
-
-
-
-    /*
-
-     * Dùng riêng cho card:
-
-     * "Sản phẩm đã thêm trong ngày"
-
-     *
-
-     * MANAGER chỉ tính nhân viên mình quản lý,
-
-     * không tính sản phẩm của chính manager.
-
-     */
-
-
-
-    let managerEmployeeIds:
-
-      string[] = [];
-
-
-
-
-
-    // ==================================================
-
-    // USER
-
-    // ==================================================
-
-
-
-    if (
-
-      (currentUser.role === "USER" || currentUser.role === "WAREHOUSE")
-
-    ) {
-
-      filterUsers = [
-
-        {
-
-          id:
-
-            currentUser.id,
-
-
-
-          username:
-
-            currentUser.username,
-
-
-
-          display_name:
-
-            currentUser.display_name,
-
-
-
-          role:
-
-            currentUser.role,
-
-
-
-          active:
-
-            currentUser.active,
-
-        },
-
-      ];
-
-
-
-
-
-      allowedUserIds = [
-
-        currentUser.id,
-
-      ];
-
-    }
-
-
-
-
-
-    // ==================================================
-
-    // MANAGER
-
-    // ==================================================
-
-
-
-    if (
-
-      currentUser.role ===
-
-      "MANAGER"
-
-    ) {
-
-      const {
-
-        data: employees,
-
-        error: employeesError,
-
-      } =
-
-        await supabaseServer
-
-          .from("users")
-
-          .select(
-
-            `
-
-              id,
-
-              username,
-
-              display_name,
-
-              role,
-
-              active
-
-            `
-
-          )
-
-          .eq(
-
-            "parent_id",
-
-            currentUser.id
-
-          )
-
-          .eq(
-
-            "role",
-
-            "USER"
-
-          )
-
-          .eq(
-
-            "active",
-
-            true
-
-          )
-
-          .order(
-
-            "username",
-
-            {
-
-              ascending: true,
-
-            }
-
-          );
-
-
-
-
-
-      if (employeesError) {
-
-        console.error(
-
-          "PRODUCTS_EMPLOYEES_ERROR:",
-
-          employeesError
-
-        );
-
-
-
-        return NextResponse.json(
-
-          {
-
-            error:
-
-              "Không thể tải danh sách nhân viên.",
-
-          },
-
-          {
-
-            status: 500,
-
-          }
-
-        );
-
-      }
-
-
-
-
-
-      managerEmployeeIds =
-
-        (
-
-          employees ??
-
-          []
-
-        ).map(
-
-          (employee) =>
-
-            employee.id
-
-        );
-
-
-
-
-
-      /*
-
-       * Danh sách sản phẩm:
-
-       * manager vẫn thấy bản thân + nhân viên.
-
-       */
-
-
-
-      allowedUserIds = [
-
-        currentUser.id,
-
-        ...managerEmployeeIds,
-
-      ];
-
-
-
-
-
-      filterUsers = [
-
-        {
-
-          id:
-
-            currentUser.id,
-
-
-
-          username:
-
-            currentUser.username,
-
-
-
-          display_name:
-
-            currentUser.display_name,
-
-
-
-          role:
-
-            currentUser.role,
-
-
-
-          active:
-
-            currentUser.active,
-
-        },
-
-
-
-        ...(
-
-          employees ??
-
-          []
-
-        ),
-
-      ];
-
-    }
-
-
-
-
-
-    // ==================================================
-
-    // ADMIN
-
-    // ==================================================
-
-
-
-    if (
-
-      currentUser.role ===
-
-      "ADMIN"
-
-    ) {
-
-      const {
-
-        data: users,
-
-        error: usersError,
-
-      } =
-
-        await supabaseServer
-
-          .from("users")
-
-          .select(
-
-            `
-
-              id,
-
-              username,
-
-              display_name,
-
-              role,
-
-              active
-
-            `
-
-          )
-
-          .eq(
-
-            "active",
-
-            true
-
-          )
-
-          .order(
-
-            "username",
-
-            {
-
-              ascending: true,
-
-            }
-
-          );
-
-
-
-
-
-      if (usersError) {
-
-        console.error(
-
-          "PRODUCTS_FILTER_USERS_ERROR:",
-
-          usersError
-
-        );
-
-
-
-        return NextResponse.json(
-
-          {
-
-            error:
-
-              "Không thể tải danh sách người dùng.",
-
-          },
-
-          {
-
-            status: 500,
-
-          }
-
-        );
-
-      }
-
-
-
-
-
-      filterUsers =
-
-        users ?? [];
-
-
-
-
-
-      /*
-
-       * ADMIN không giới hạn user_id.
-
-       */
-
-
-
-      allowedUserIds = null;
-
-    }
-
-
-
-
-
-    // ==================================================
-
-    // VALIDATE USER FILTER
-
-    // ==================================================
-
-
-
-    if (requestedUserId) {
-
-      const canAccess =
-
-        filterUsers.some(
-
-          (user) =>
-
-            user.id ===
-
-            requestedUserId
-
-        );
-
-
-
-
-
-      if (!canAccess) {
-
-        return NextResponse.json(
-
-          {
-
-            error:
-
-              "Bạn không có quyền xem sản phẩm của tài khoản này.",
-
-          },
-
-          {
-
-            status: 403,
-
-          }
-
-        );
-
-      }
-
-    }
-
-
-
-
-
-    // ==================================================
-
-    // ALERT CONFIG
-
-    // ==================================================
-
-
-
-    const {
-      data: alertConfigs,
-      error: alertConfigsError,
-    } = await alertConfigsPromise;
-
-
-
-
-
-    if (alertConfigsError) {
-
-      console.error(
-
-        "PRODUCTS_ALERT_CONFIG_ERROR:",
-
-        alertConfigsError
-
-      );
-
-
-
-      return NextResponse.json(
-
-        {
-
-          error:
-
-            "Không thể tải cấu hình cảnh báo.",
-
-        },
-
-        {
-
-          status: 500,
-
-        }
-
-      );
-
-    }
-
-
-
-
-
-    const defaultConfig =
-
-      alertConfigs?.find(
-
-        (config) =>
-
-          config.user_id ===
-
-          null
-
-      );
-
-
-
-
-
-    const defaultThreshold =
-
-      Number(
-
-        defaultConfig
-
-          ?.threshold_percent
-
-      ) || 31;
-
-
-
-
-
-    const thresholdByUser =
-
-      new Map<
-
-        string,
-
-        number
-
-      >();
-
-
-
-
-
-    for (
-
-      const config of
-
-      alertConfigs ?? []
-
-    ) {
-
-      if (!config.user_id) {
-
-        continue;
-
-      }
-
-
-
-
-
-      thresholdByUser.set(
-
-        config.user_id,
-
-        Number(
-
-          config
-
-            .threshold_percent
-
-        )
-
-      );
-
-    }
-
-
-
-
-
-    // ==================================================
-
-    // LOAD ALL PRODUCTS IN CURRENT USER SCOPE
-
-    // ==================================================
-
-    //
-
-    // Load theo batch 1000 để tránh giới hạn mặc định.
-
-    //
-
-    // Sau đó mới:
-
-    // - tính trạng thái
-
-    // - thống kê
-
-    // - filter
-
-    // - sort
-
-    // - pagination
-
-    //
-
-    // Với dữ liệu hiện tại khoảng 1.4k sản phẩm thì ổn.
-
-    // ==================================================
-
-
 
     type ProductRow = {
       id: string;
@@ -1381,540 +604,322 @@ export async function GET(request: Request) {
       updated_at: string;
     };
 
-    const allProducts: ProductRow[] = [];
-    const batchSize = 1000;
+    const scopeKey = `${currentUser.role}:${currentUser.role === "ADMIN" ? "ALL" : currentUser.id}|${vietnamToday}`;
 
-    // PostgREST may infer a many-side relation as an array even for a
-    // single product owner. Normalize it to the shape consumed by the UI.
-    function appendProductRows(rows: readonly unknown[] | null | undefined) {
-      for (const value of rows ?? []) {
-        const row = value as ProductRow & {
-          owner: ProductRow["owner"] | ProductRow["owner"][];
-        };
-        const owner = Array.isArray(row.owner)
-          ? row.owner[0] ?? null
-          : row.owner;
-        allProducts.push({ ...row, owner });
-      }
-    }
+    const { data: dataset, cacheHit } = await getCachedProductsDataset(
+      scopeKey,
+      async () => {
+        let filterUsers: FilterUser[] = [];
+        let allowedUserIds: string[] | null = null;
+        let managerEmployeeIds: string[] = [];
 
-    const productColumns = `
-      id,
-      user_id,
-      owner:users!products_user_id_fkey (
-        username,
-        display_name
-      ),
-      product_code,
-      product_name,
-      manufacture_date,
-      expiry_date,
-      quantity,
-      reminder_date,
-      note,
-      description,
-      sale_price,
-      last_alert_at,
-      alert_sent,
-      last_user_action,
-      created_at,
-      updated_at
-    `;
+        const productColumns = `
+          id,
+          user_id,
+          owner:users!products_user_id_fkey (
+            username,
+            display_name
+          ),
+          product_code,
+          product_name,
+          manufacture_date,
+          expiry_date,
+          quantity,
+          reminder_date,
+          note,
+          description,
+          sale_price,
+          last_alert_at,
+          alert_sent,
+          last_user_action,
+          created_at,
+          updated_at
+        `;
 
-    function buildProductBatch(offset: number) {
-      let query = supabaseServer
-        .from("products")
-        .select(productColumns)
-        .order("created_at", { ascending: false })
-        .order("id", { ascending: true })
-        .range(offset, offset + batchSize - 1);
+        const batchSize = 1000;
 
-      if (allowedUserIds !== null) {
-        query = query.in("user_id", allowedUserIds);
-      }
+        function buildProductBatch(offset: number, scopeUserIds: string[] | null, withCount = false) {
+          let query = supabaseServer
+            .from("products")
+            .select(productColumns, withCount ? { count: "exact" } : undefined)
+            .order("created_at", { ascending: false })
+            .order("id", { ascending: true })
+            .range(offset, offset + batchSize - 1);
 
-      return query;
-    }
+          if (scopeUserIds !== null) {
+            query = query.in("user_id", scopeUserIds);
+          }
 
-    let firstQuery = supabaseServer
-      .from("products")
-      .select(productColumns, { count: "exact" })
-      .order("created_at", { ascending: false })
-      .order("id", { ascending: true })
-      .range(0, batchSize - 1);
-
-    if (allowedUserIds !== null) {
-      firstQuery = firstQuery.in("user_id", allowedUserIds);
-    }
-
-    // Fetch the first two product batches concurrently. This removes one
-    // complete Supabase round-trip for installations with 1,001–2,000 rows.
-    const productBatchStartedAt = performance.now();
-    const [firstResult, secondResult] = await Promise.all([
-      firstQuery,
-      buildProductBatch(batchSize),
-    ]);
-
-    if (firstResult.error) {
-      console.error("PRODUCTS_DATABASE_ERROR:", firstResult.error);
-      return NextResponse.json(
-        { error: "Không thể tải danh sách sản phẩm." },
-        { status: 500 }
-      );
-    }
-
-    if (secondResult.error) {
-      console.error("PRODUCTS_DATABASE_BATCH_ERROR:", secondResult.error);
-      return NextResponse.json(
-        { error: "Không thể tải danh sách sản phẩm." },
-        { status: 500 }
-      );
-    }
-
-    appendProductRows(firstResult.data);
-    const expectedRows = firstResult.count ?? ((firstResult.data?.length ?? 0) + (secondResult.data?.length ?? 0));
-
-    if (expectedRows > batchSize) {
-      appendProductRows(secondResult.data);
-    }
-
-    const remainingOffsets: number[] = [];
-    for (let offset = batchSize * 2; offset < expectedRows; offset += batchSize) {
-      remainingOffsets.push(offset);
-    }
-
-    const batchConcurrency = 4;
-    for (let index = 0; index < remainingOffsets.length; index += batchConcurrency) {
-      const offsets = remainingOffsets.slice(index, index + batchConcurrency);
-      const results = await Promise.all(
-        offsets.map((offset) => buildProductBatch(offset))
-      );
-
-      for (const result of results) {
-        if (result.error) {
-          console.error("PRODUCTS_DATABASE_BATCH_ERROR:", result.error);
-          return NextResponse.json(
-            { error: "Không thể tải danh sách sản phẩm." },
-            { status: 500 }
-          );
+          return query;
         }
-        appendProductRows(result.data);
-      }
-    }
-    productBatchDurationMs = performance.now() - productBatchStartedAt;
 
-    // One date snapshot per request keeps every row's HSD status consistent.
-    const vietnamToday = getVietnamToday();
+        const sentLogsPromise = supabaseServer
+          .from("alert_logs")
+          .select("product_id")
+          .eq("delivery_status", "SENT")
+          .gte("sent_at", todayStartIso)
+          .lt("sent_at", tomorrowStartIso);
 
-    // ==================================================
+        const alertConfigsPromise = getCachedAlertConfigs();
+        const batchStartedAt = performance.now();
 
-    // CALCULATE STATUS
+        let firstResult;
+        let secondResult;
+        let alertConfigs;
+        let sentLogsResult;
 
-    // ==================================================
+        if (currentUser.role === "USER") {
+          filterUsers = [
+            {
+              id: currentUser.id,
+              username: currentUser.username,
+              display_name: currentUser.display_name,
+              role: currentUser.role,
+              active: currentUser.active,
+            },
+          ];
+          allowedUserIds = [currentUser.id];
 
+          [alertConfigs, sentLogsResult, firstResult, secondResult] = await Promise.all([
+            alertConfigsPromise,
+            sentLogsPromise,
+            buildProductBatch(0, allowedUserIds, true),
+            buildProductBatch(batchSize, allowedUserIds, false),
+          ]);
+        } else if (currentUser.role === "ADMIN") {
+          allowedUserIds = null;
+          let adminUsersResult;
+          [alertConfigs, adminUsersResult, sentLogsResult, firstResult, secondResult] = await Promise.all([
+            alertConfigsPromise,
+            supabaseServer
+              .from("users")
+              .select("id, username, display_name, role, active")
+              .eq("active", true)
+              .order("username", { ascending: true }),
+            sentLogsPromise,
+            buildProductBatch(0, null, true),
+            buildProductBatch(batchSize, null, false),
+          ]);
 
+          if (adminUsersResult.error) {
+            console.error("PRODUCTS_FILTER_USERS_ERROR:", adminUsersResult.error);
+            throw new Error("Không thể tải danh sách người dùng.");
+          }
+          filterUsers = adminUsersResult.data ?? [];
+        } else {
+          const [configsRes, employeesResult, logsRes] = await Promise.all([
+            alertConfigsPromise,
+            supabaseServer
+              .from("users")
+              .select("id, username, display_name, role, active")
+              .eq("parent_id", currentUser.id)
+              .eq("role", "USER")
+              .eq("active", true)
+              .order("username", { ascending: true }),
+            sentLogsPromise,
+          ]);
 
-    const productsWithStatus =
+          if (employeesResult.error) {
+            console.error("PRODUCTS_EMPLOYEES_ERROR:", employeesResult.error);
+            throw new Error("Không thể tải danh sách nhân viên.");
+          }
 
-      allProducts.map(
+          alertConfigs = configsRes;
+          sentLogsResult = logsRes;
+          managerEmployeeIds = (employeesResult.data ?? []).map((employee) => employee.id);
+          allowedUserIds = [currentUser.id, ...managerEmployeeIds];
+          filterUsers = [
+            {
+              id: currentUser.id,
+              username: currentUser.username,
+              display_name: currentUser.display_name,
+              role: currentUser.role,
+              active: currentUser.active,
+            },
+            ...(employeesResult.data ?? []),
+          ];
 
-        (product) => {
+          [firstResult, secondResult] = await Promise.all([
+            buildProductBatch(0, allowedUserIds, true),
+            buildProductBatch(batchSize, allowedUserIds, false),
+          ]);
+        }
 
-          const thresholdPercent =
+        if (firstResult.error) {
+          console.error("PRODUCTS_DATABASE_ERROR:", firstResult.error);
+          throw new Error("Không thể tải danh sách sản phẩm.");
+        }
+        if (secondResult.error) {
+          console.error("PRODUCTS_DATABASE_BATCH_ERROR:", secondResult.error);
+          throw new Error("Không thể tải danh sách sản phẩm.");
+        }
 
-            thresholdByUser.get(
+        const allProducts: ProductRow[] = [];
+        function appendProductRows(rows: readonly unknown[] | null | undefined) {
+          for (const value of rows ?? []) {
+            const row = value as ProductRow & {
+              owner: ProductRow["owner"] | ProductRow["owner"][];
+            };
+            const owner = Array.isArray(row.owner) ? row.owner[0] ?? null : row.owner;
+            allProducts.push({ ...row, owner });
+          }
+        }
 
-              product.user_id
+        appendProductRows(firstResult.data);
+        const expectedRows =
+          firstResult.count ??
+          ((firstResult.data?.length ?? 0) + (secondResult.data?.length ?? 0));
 
-            ) ??
+        if (expectedRows > batchSize) {
+          appendProductRows(secondResult.data);
+        }
 
-            defaultThreshold;
+        const remainingOffsets: number[] = [];
+        for (let offset = batchSize * 2; offset < expectedRows; offset += batchSize) {
+          remainingOffsets.push(offset);
+        }
 
+        const batchConcurrency = 4;
+        for (let index = 0; index < remainingOffsets.length; index += batchConcurrency) {
+          const offsets = remainingOffsets.slice(index, index + batchConcurrency);
+          const results = await Promise.all(
+            offsets.map((offset) => buildProductBatch(offset, allowedUserIds, false))
+          );
 
+          for (const result of results) {
+            if (result.error) {
+              console.error("PRODUCTS_DATABASE_BATCH_ERROR:", result.error);
+              throw new Error("Không thể tải danh sách sản phẩm.");
+            }
+            appendProductRows(result.data);
+          }
+        }
 
+        const batchDurationMs = performance.now() - batchStartedAt;
 
+        const defaultConfig = alertConfigs?.find((config) => config.user_id === null);
+        const defaultThreshold = Number(defaultConfig?.threshold_percent) || 31;
+        const thresholdByUser = new Map<string, number>();
+        for (const config of alertConfigs ?? []) {
+          if (!config.user_id) continue;
+          thresholdByUser.set(config.user_id, Number(config.threshold_percent));
+        }
 
-          const result =
-
-            getProductStatus({
-
-              manufactureDate:
-
-                product
-
-                  .manufacture_date,
-
-
-
-              expiryDate:
-
-                product
-
-                  .expiry_date,
-
-
-
-              reminderDate:
-
-                product
-
-                  .reminder_date,
-
-
-
-              alertSent:
-
-                product
-
-                  .alert_sent,
-
-
-
-              thresholdPercent,
-
-            });
-
-
-
-
+        const productsWithStatus = allProducts.map((product) => {
+          const thresholdPercent = thresholdByUser.get(product.user_id) ?? defaultThreshold;
+          const result = getProductStatus({
+            manufactureDate: product.manufacture_date,
+            expiryDate: product.expiry_date,
+            reminderDate: product.reminder_date,
+            alertSent: product.alert_sent,
+            thresholdPercent,
+          });
 
           return {
-
             ...product,
-
-
-
-            threshold_percent:
-
-              thresholdPercent,
-
-
-
-            percent_remaining:
-
-              result
-
-                .percentRemaining,
-
+            threshold_percent: thresholdPercent,
+            percent_remaining: result.percentRemaining,
             threshold_date: calculateThresholdDate(
               product.manufacture_date,
               product.expiry_date,
               thresholdPercent
             ),
-
-
-
-            status:
-
-              result.status,
-
+            status: result.status,
           };
-
-        }
-
-      );
-
-
-
-
-
-    // ==================================================
-
-    // DASHBOARD STATISTICS
-
-    // ==================================================
-
-    //
-
-    // Stats KHÔNG phụ thuộc:
-
-    //
-
-    // - search
-
-    // - user filter
-
-    // - status filter
-
-    // - sort
-
-    //
-
-    // ==================================================
-
-
-
-    const totalProducts =
-
-      productsWithStatus.length;
-
-
-
-
-
-    const warningProducts =
-
-      productsWithStatus.filter(
-
-        (product) =>
-
-          product.status ===
-
-          "CANH_BAO"
-
-      ).length;
-
-
-
-
-
-    const reminderProducts =
-
-      productsWithStatus.filter(
-
-        (product) =>
-
-          product.status ===
-
-          "BAO_LAI"
-
-      ).length;
-
-
-
-
-
-    // ==================================================
-
-    // PRODUCTS ADDED TODAY
-
-    // ==================================================
-
-
-
-    const todayStart =
-
-      new Date(
-
-        `${vietnamToday}T00:00:00+07:00`
-
-      );
-
-
-
-
-
-    const tomorrowStart =
-
-      new Date(
-
-        todayStart.getTime() +
-
-          24 *
-
-            60 *
-
-            60 *
-
-            1000
-
-      );
-
-
-
-
-
-    const todayStartTime =
-
-      todayStart.getTime();
-
-
-
-
-
-    const tomorrowStartTime =
-
-      tomorrowStart.getTime();
-
-
-
-
-
-    const addedTodayProducts =
-
-      productsWithStatus.filter(
-
-        (product) => {
-
+        });
+
+        const totalProducts = productsWithStatus.length;
+        const warningProducts = productsWithStatus.filter(
+          (product) => product.status === "CANH_BAO"
+        ).length;
+        const reminderProducts = productsWithStatus.filter(
+          (product) => product.status === "BAO_LAI"
+        ).length;
+
+        const todayStartTime = new Date(todayStartIso).getTime();
+        const tomorrowStartTime = new Date(tomorrowStartIso).getTime();
+        const managerEmployeeSet = new Set(managerEmployeeIds);
+
+        const addedTodayProducts = productsWithStatus.filter((product) => {
+          if (!product.created_at) return false;
+          const createdTime = new Date(product.created_at).getTime();
           if (
-
-            !product.created_at
-
+            !Number.isFinite(createdTime) ||
+            createdTime < todayStartTime ||
+            createdTime >= tomorrowStartTime
           ) {
-
             return false;
-
           }
-
-
-
-
-
-          const createdTime =
-
-            new Date(
-
-              product.created_at
-
-            ).getTime();
-
-
-
-
-
-          if (
-
-            !Number.isFinite(
-
-              createdTime
-
-            )
-
-          ) {
-
-            return false;
-
-          }
-
-
-
-
-
-          if (
-
-            createdTime <
-
-              todayStartTime ||
-
-            createdTime >=
-
-              tomorrowStartTime
-
-          ) {
-
-            return false;
-
-          }
-
-
-
-
-
-          /*
-
-           * ADMIN:
-
-           * toàn bộ sản phẩm
-
-           * được thêm hôm nay.
-
-           */
-
-
-
-          if (
-
-            currentUser.role ===
-
-            "ADMIN"
-
-          ) {
-
-            return true;
-
-          }
-
-
-
-
-
-          /*
-
-           * USER:
-
-           * sản phẩm của chính user.
-
-           */
-
-
-
-          if (
-
-            (currentUser.role === "USER" || currentUser.role === "WAREHOUSE")
-
-          ) {
-
-            return (
-
-              product.user_id ===
-
-              currentUser.id
-
-            );
-
-          }
-
-
-
-
-
-          /*
-
-           * MANAGER:
-
-           * chỉ tính sản phẩm
-
-           * của nhân viên đang quản lý.
-
-           *
-
-           * Không tính sản phẩm
-
-           * của chính manager.
-
-           */
-
-
-
-          if (
-
-            currentUser.role ===
-
-            "MANAGER"
-
-          ) {
-
-            return (
-
-              managerEmployeeIds.includes(
-
-                product.user_id
-
-              )
-
-            );
-
-          }
-
-
-
-
-
+          if (currentUser.role === "ADMIN") return true;
+          if (currentUser.role === "USER") return product.user_id === currentUser.id;
+          if (currentUser.role === "MANAGER") return managerEmployeeSet.has(product.user_id);
           return false;
+        }).length;
 
+        let alertedProductIds = new Set<string>();
+        if (sentLogsResult.error) {
+          console.error("PRODUCTS_TODAY_ALERT_LOGS_ERROR:", sentLogsResult.error);
+        } else {
+          alertedProductIds = new Set(
+            (sentLogsResult.data ?? []).map((row) => row.product_id)
+          );
         }
 
-      ).length;
+        const todayProductsSummary = productsWithStatus
+          .filter(
+            (product) =>
+              product.threshold_date === vietnamToday ||
+              product.expiry_date === vietnamToday ||
+              alertedProductIds.has(product.id)
+          )
+          .map((product) => ({
+            ...product,
+            today_reason: alertedProductIds.has(product.id)
+              ? "Đã gửi cảnh báo hôm nay"
+              : product.expiry_date === vietnamToday
+                ? "Hết hạn hôm nay"
+                : "Chạm ngưỡng báo date hôm nay",
+          }));
+
+        return {
+          filterUsers,
+          productsWithStatus,
+          stats: {
+            totalProducts,
+            warningProducts,
+            reminderProducts,
+            addedTodayProducts,
+          },
+          alertedProductIds,
+          todayProductsSummary,
+          batchDurationMs,
+        };
+      }
+    );
+
+    productBatchDurationMs = dataset.batchDurationMs;
+    const {
+      filterUsers,
+      productsWithStatus,
+      stats: {
+        totalProducts,
+        warningProducts,
+        reminderProducts,
+        addedTodayProducts,
+      },
+      alertedProductIds,
+      todayProductsSummary: precomputedTodaySummary,
+    } = dataset;
+
+    if (requestedUserId) {
+      const canAccess = filterUsers.some((user) => user.id === requestedUserId);
+      if (!canAccess) {
+        return NextResponse.json(
+          { error: "Bạn không có quyền xem sản phẩm của tài khoản này." },
+          { status: 403 }
+        );
+      }
+    }
 
 
 
@@ -2103,24 +1108,6 @@ export async function GET(request: Request) {
 
 
     if (requestedSort === "TODAY") {
-      const todayStart = new Date(`${vietnamToday}T00:00:00+07:00`).toISOString();
-      const tomorrowDate = new Date(Date.parse(`${vietnamToday}T00:00:00Z`) + 86400000);
-      const tomorrowIsoDate = `${tomorrowDate.getUTCFullYear()}-${String(tomorrowDate.getUTCMonth() + 1).padStart(2, "0")}-${String(tomorrowDate.getUTCDate()).padStart(2, "0")}`;
-      const tomorrowStart = new Date(`${tomorrowIsoDate}T00:00:00+07:00`).toISOString();
-      let alertedProductIds = new Set<string>();
-      if (filteredProducts.length) {
-        const { data: sentTodayLogs, error: logsError } = await supabaseServer
-          .from("alert_logs")
-          .select("product_id")
-          .eq("delivery_status", "SENT")
-          .gte("sent_at", todayStart)
-          .lt("sent_at", tomorrowStart);
-        if (logsError) {
-          console.error("PRODUCTS_TODAY_ALERT_LOGS_ERROR:", logsError);
-        } else {
-          alertedProductIds = new Set((sentTodayLogs ?? []).map((row) => row.product_id));
-        }
-      }
       filteredProducts = filteredProducts
         .filter((product) =>
           product.threshold_date === vietnamToday ||
@@ -2137,49 +1124,9 @@ export async function GET(request: Request) {
         }));
     }
 
-    let todayProductsSummary: Array<
-      (typeof productsWithStatus)[number] & { today_reason: string }
-    > = [];
-
-    if (includeTodaySummary) {
-      const todayStart = new Date(`${vietnamToday}T00:00:00+07:00`).toISOString();
-      const tomorrowDate = new Date(
-        Date.parse(`${vietnamToday}T00:00:00Z`) + 86400000
-      );
-      const tomorrowIsoDate = `${tomorrowDate.getUTCFullYear()}-${String(tomorrowDate.getUTCMonth() + 1).padStart(2, "0")}-${String(tomorrowDate.getUTCDate()).padStart(2, "0")}`;
-      const tomorrowStart = new Date(`${tomorrowIsoDate}T00:00:00+07:00`).toISOString();
-      let alertedProductIds = new Set<string>();
-
-      if (productsWithStatus.length) {
-        const { data: sentTodayLogs, error: logsError } = await supabaseServer
-          .from("alert_logs")
-          .select("product_id")
-          .eq("delivery_status", "SENT")
-          .gte("sent_at", todayStart)
-          .lt("sent_at", tomorrowStart);
-
-        if (logsError) {
-          console.error("PRODUCTS_TODAY_SUMMARY_ERROR:", logsError);
-        } else {
-          alertedProductIds = new Set((sentTodayLogs ?? []).map((row) => row.product_id));
-        }
-      }
-
-      todayProductsSummary = productsWithStatus
-        .filter((product) =>
-          product.threshold_date === vietnamToday ||
-          product.expiry_date === vietnamToday ||
-          alertedProductIds.has(product.id)
-        )
-        .map((product) => ({
-          ...product,
-          today_reason: alertedProductIds.has(product.id)
-            ? "Đã gửi cảnh báo hôm nay"
-            : product.expiry_date === vietnamToday
-              ? "Hết hạn hôm nay"
-              : "Chạm ngưỡng báo date hôm nay",
-        }));
-    }
+    const todayProductsSummary = includeTodaySummary
+      ? precomputedTodaySummary
+      : [];
 
     function compareNullableNumber(
 
@@ -2641,8 +1588,9 @@ export async function GET(request: Request) {
       ...(includeTodaySummary ? { todayProducts: todayProductsSummary } : {}),
     }, {
       headers: {
+        "X-Products-Cache": cacheHit ? "hit" : "miss",
         "Server-Timing":
-          `product-batches;dur=${productBatchDurationMs.toFixed(1)}, total;dur=${(performance.now() - requestStartedAt).toFixed(1)}`,
+          `cache;desc=${cacheHit ? "hit" : "miss"}, product-batches;dur=${productBatchDurationMs.toFixed(1)}, total;dur=${(performance.now() - requestStartedAt).toFixed(1)}`,
       },
     });
 
@@ -2788,73 +1736,7 @@ export async function POST(
 
     // =========================
 
-
-
-    const {
-
-      data: currentUser,
-
-      error: currentUserError,
-
-    } = await supabaseServer
-
-      .from("users")
-
-      .select(
-
-        `
-
-          id,
-
-          username,
-
-          role,
-
-          active
-
-        `
-
-      )
-
-      .eq("id", session.userId)
-
-      .maybeSingle();
-
-
-
-    if (currentUserError) {
-
-      console.error(
-
-        "ADD_PRODUCT_USER_ERROR:",
-
-        currentUserError
-
-      );
-
-
-
-      return NextResponse.json(
-
-        {
-
-          error:
-
-            "Không thể kiểm tra tài khoản.",
-
-        },
-
-        {
-
-          status: 500,
-
-        }
-
-      );
-
-    }
-
-
+    const currentUser = await getCachedUserById(session.userId);
 
     if (
 
@@ -3246,49 +2128,58 @@ export async function POST(
 
     // =========================
 
-    // FIND TARGET USER
+    // FIND TARGET USER + CATALOG IN PARALLEL
 
     // =========================
 
+    const isSelfTarget = targetUsername === currentUser.username;
 
-
-    const {
-
-      data: targetUser,
-
-      error: targetUserError,
-
-    } = await supabaseServer
-
-      .from("users")
-
+    const catalogPromise = supabaseServer
+      .from("product_catalog")
       .select(
-
         `
-
           id,
-
-          username,
-
-          role,
-
-          active,
-
-          parent_id
-
+          product_code,
+          product_name,
+          sale_price,
+          active
         `
-
       )
-
-      .eq(
-
-        "username",
-
-        targetUsername
-
-      )
-
+      .eq("product_code", productCode)
+      .eq("active", true)
       .maybeSingle();
+
+    const targetUserPromise = isSelfTarget
+      ? Promise.resolve({
+          data: {
+            id: currentUser.id,
+            username: currentUser.username,
+            role: currentUser.role,
+            active: currentUser.active,
+            parent_id: null,
+          },
+          error: null,
+        })
+      : supabaseServer
+          .from("users")
+          .select(
+            `
+              id,
+              username,
+              role,
+              active,
+              parent_id
+            `
+          )
+          .eq("username", targetUsername)
+          .maybeSingle();
+
+    const [targetUserResult, catalogResult] = await Promise.all([
+      targetUserPromise,
+      catalogPromise,
+    ]);
+
+    const { data: targetUser, error: targetUserError } = targetUserResult;
 
 
 
@@ -3366,7 +2257,7 @@ export async function POST(
 
     if (
 
-      (currentUser.role === "USER" || currentUser.role === "WAREHOUSE") &&
+      (currentUser.role === "USER") &&
 
       targetUser.id !==
 
@@ -3471,44 +2362,9 @@ export async function POST(
 
 
     const {
-
       data: catalog,
-
       error: catalogError,
-
-    } = await supabaseServer
-
-      .from("product_catalog")
-
-      .select(
-
-        `
-
-          id,
-
-          product_code,
-
-          product_name,
-
-          sale_price,
-
-          active
-
-        `
-
-      )
-
-      .eq(
-
-        "product_code",
-
-        productCode
-
-      )
-
-      .eq("active", true)
-
-      .maybeSingle();
+    } = catalogResult;
 
 
 
@@ -3741,6 +2597,8 @@ export async function POST(
     }
 
 
+
+    invalidateProductsDatasetCache();
 
     // =========================
 

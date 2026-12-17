@@ -9,6 +9,10 @@ import {
 import {
   verifySessionToken,
 } from "@/lib/session";
+import {
+  getCachedUserById,
+  invalidateUserCaches,
+} from "@/lib/server-data-cache";
 
 type UserRole =
   | "ADMIN"
@@ -92,26 +96,10 @@ async function getCurrentManager(): Promise<
     };
   }
 
-  const {
-    data,
-    error,
-  } = await supabaseServer
-    .from("users")
-    .select(
-      `
-        id,
-        username,
-        role,
-        active
-      `
-    )
-    .eq(
-      "id",
-      session.userId
-    )
-    .maybeSingle();
-
-  if (error) {
+  let data = null;
+  try {
+    data = await getCachedUserById(session.userId);
+  } catch (error) {
     console.error(
       "MANAGER_EMPLOYEES_CURRENT_USER_ERROR:",
       error
@@ -706,6 +694,8 @@ export async function PATCH(
         );
       }
     }
+
+    invalidateUserCaches();
 
     return NextResponse.json({
       success: true,

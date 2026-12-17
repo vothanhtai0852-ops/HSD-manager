@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { verifySessionToken } from "@/lib/session";
-import { supabaseServer } from "@/lib/supabase-server";
+import { getCachedUserById } from "@/lib/server-data-cache";
 
 export async function GET() {
   try {
@@ -24,20 +24,7 @@ export async function GET() {
       );
     }
 
-    const { data: user, error } = await supabaseServer
-      .from("users")
-      .select("id, username, role, active, display_name")
-      .eq("id", session.userId)
-      .maybeSingle();
-
-    if (error) {
-      console.error("ME_DATABASE_ERROR:", error);
-
-      return NextResponse.json(
-        { error: "Không thể kiểm tra phiên đăng nhập." },
-        { status: 500 }
-      );
-    }
+    const user = await getCachedUserById(session.userId);
 
     if (!user || !user.active) {
       return NextResponse.json(

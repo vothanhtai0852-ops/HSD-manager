@@ -3,13 +3,14 @@ import { cookies } from "next/headers";
 
 import { supabaseServer } from "@/lib/supabase-server";
 import { verifySessionToken } from "@/lib/session";
+import { invalidateUserCaches } from "@/lib/server-data-cache";
 
 
 type UserRole =
   | "ADMIN"
   | "MANAGER"
   | "USER"
-  | "WAREHOUSE";
+ ;
 
 
 type CurrentUser = {
@@ -542,6 +543,8 @@ export async function POST(
     }
 
 
+    invalidateUserCaches(id);
+
     // ==================================================
     // RESPONSE
     // ==================================================
@@ -649,6 +652,8 @@ export async function DELETE(
         { status: error.code === "23503" ? 409 : 500 }
       );
     }
+
+    invalidateUserCaches(id);
 
     return NextResponse.json({
       success: true,

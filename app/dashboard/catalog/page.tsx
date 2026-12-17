@@ -2,7 +2,11 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
 import { verifySessionToken } from "@/lib/session";
-import { supabaseServer } from "@/lib/supabase-server";
+import { warmCatalogSearchIndex } from "@/lib/catalog-search-index";
+import {
+  getCachedCatalogActiveCount,
+  getCachedUserById,
+} from "@/lib/server-data-cache";
 
 import CatalogImportClient from "./CatalogImportClient";
 import ModuleMenu from "../ModuleMenu";
@@ -21,20 +25,21 @@ export default async function CatalogPage() {
     redirect("/login");
   }
 
-  const [userResult, countResult] = await Promise.all([
-    supabaseServer
-      .from("users")
-      .select("id, username, display_name, role, active")
-      .eq("id", session.userId)
-      .maybeSingle(),
-    supabaseServer
-      .from("product_catalog")
-      .select("id", { count: "exact", head: true }),
-  ]);
+  let user = null;
+  let count = 0;
 
-  const { data: user, error: userError } = userResult;
+  try {
+    const [cachedUser, catalogCount] = await Promise.all([
+      getCachedUserById(session.userId),
+      getCachedCatalogActiveCount(),
+    ]);
+    user = cachedUser;
+    count = catalogCount;
+  } catch (err) {
+    console.error("CATALOG_PAGE_LOAD_ERROR:", err);
+  }
 
-  if (userError || !user || !user.active) {
+  if (!user || !user.active) {
     redirect("/login");
   }
 
@@ -42,14 +47,7 @@ export default async function CatalogPage() {
     redirect("/dashboard");
   }
 
-  const { count, error: countError } = countResult;
-
-  if (countError) {
-    console.error(
-      "CATALOG_PAGE_COUNT_ERROR:",
-      countError
-    );
-  }
+  void warmCatalogSearchIndex();
 
   return (
     <main className="kk-page">

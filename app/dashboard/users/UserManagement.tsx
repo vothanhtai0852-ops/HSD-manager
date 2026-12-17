@@ -13,8 +13,7 @@ import UserActions from "./UserActions";
 type UserRole =
   | "ADMIN"
   | "MANAGER"
-  | "USER"
-  | "WAREHOUSE";
+  | "USER";
 
 type UserEmail = {
   id: string;
@@ -308,13 +307,6 @@ export default function UserManagement() {
       return;
     }
 
-    if (!email.trim()) {
-      setError(
-        "Vui lòng nhập Email."
-      );
-      return;
-    }
-
     if (password.length < 8) {
       setError(
         "Mật khẩu phải có ít nhất 8 ký tự."
@@ -342,7 +334,7 @@ export default function UserManagement() {
                   displayName.trim() ||
                   null,
                 email:
-                  email.trim(),
+                  email.trim() || null,
                 password,
                 role,
                 parentUsername:
@@ -726,7 +718,7 @@ export default function UserManagement() {
                 <label
                   htmlFor="new-email"
                 >
-                  Email
+                  Email <span className="field-optional">(không bắt buộc)</span>
                 </label>
                 <input
                   id="new-email"
@@ -794,9 +786,6 @@ export default function UserManagement() {
                 >
                   <option value="USER">
                     USER
-                  </option>
-                  <option value="WAREHOUSE">
-                    WAREHOUSE · Kho
                   </option>
                   <option value="MANAGER">
                     MANAGER

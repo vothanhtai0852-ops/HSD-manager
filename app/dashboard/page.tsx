@@ -2,7 +2,8 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
 import { verifySessionToken } from "@/lib/session";
-import { supabaseServer } from "@/lib/supabase-server";
+import { warmCatalogSearchIndex } from "@/lib/catalog-search-index";
+import { getCachedUserById } from "@/lib/server-data-cache";
 
 import ProductsTable from "./ProductsTable";
 import AddProductForm from "./AddProductForm";
@@ -28,33 +29,22 @@ export default async function DashboardPage() {
     redirect("/login");
   }
 
-  const {
-    data: user,
-    error,
-  } = await supabaseServer
-    .from("users")
-    .select(
-      `
-        id,
-        username,
-        role,
-        active,
-        display_name
-      `
-    )
-    .eq(
-      "id",
-      session.userId
-    )
-    .maybeSingle();
+  let user = null;
+  try {
+    user = await getCachedUserById(session.userId);
+  } catch (err) {
+    console.error("DASHBOARD_USER_ERROR:", err);
+  }
 
   if (
-    error ||
     !user ||
-    !user.active
+    !user.active ||
+    (user.role !== "ADMIN" && user.role !== "MANAGER" && user.role !== "USER")
   ) {
     redirect("/login");
   }
+
+  void warmCatalogSearchIndex();
 
   return (
     <main className="kk-page">

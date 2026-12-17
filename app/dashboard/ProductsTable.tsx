@@ -449,6 +449,9 @@ export default function ProductsTable() {
 
   const hasLoadedOnceRef = useRef(false);
   const requestControllerRef = useRef<AbortController | null>(null);
+  const pageCacheRef = useRef(
+    new Map<string, { data: ProductsResponse; savedAt: number }>()
+  );
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
@@ -489,7 +492,7 @@ export default function ProductsTable() {
     const timer = window.setTimeout(() => {
       setDebouncedSearch(search.trim());
       setPage(1);
-    }, 120);
+    }, 30);
 
     return () => window.clearTimeout(timer);
   }, [search]);
@@ -502,6 +505,26 @@ export default function ProductsTable() {
 
     const firstLoad = !hasLoadedOnceRef.current;
 
+    const requestQuery = new URLSearchParams(queryString);
+    if (firstLoad) requestQuery.set("includeToday", "1");
+    const cacheKey = requestQuery.toString();
+    const cachedPage = pageCacheRef.current.get(cacheKey);
+
+    if (cachedPage && Date.now() - cachedPage.savedAt < 15_000) {
+      const data = cachedPage.data;
+      setProducts(data.products);
+      setFilterUsers(data.filterUsers);
+      setStats(data.stats);
+      setTotal(data.pagination.total);
+      setTotalPages(Math.max(data.pagination.totalPages || 1, 1));
+      setLoading(false);
+      setRefreshing(false);
+      if (data.pagination.page !== page) {
+        setPage(data.pagination.page);
+      }
+      return;
+    }
+
     if (firstLoad) {
       setLoading(true);
     } else {
@@ -511,10 +534,7 @@ export default function ProductsTable() {
     try {
       setError("");
 
-      const requestQuery = new URLSearchParams(queryString);
-      if (firstLoad) requestQuery.set("includeToday", "1");
-
-      const response = await fetch(`/api/products?${requestQuery.toString()}`, {
+      const response = await fetch(`/api/products?${cacheKey}`, {
         method: "GET",
         cache: "no-store",
         signal: controller.signal,
@@ -533,6 +553,12 @@ export default function ProductsTable() {
       if (controller.signal.aborted) {
         return;
       }
+
+      if (pageCacheRef.current.size >= 40) {
+        const oldestKey = pageCacheRef.current.keys().next().value;
+        if (oldestKey !== undefined) pageCacheRef.current.delete(oldestKey);
+      }
+      pageCacheRef.current.set(cacheKey, { data, savedAt: Date.now() });
 
       setProducts(data.products);
       setFilterUsers(data.filterUsers);
@@ -579,19 +605,16 @@ export default function ProductsTable() {
   }, [queryString, page]);
 
   useEffect(() => {
-    // Let the page paint its loading state before starting the first request.
-    const timer = window.setTimeout(() => {
-      void loadProducts();
-    }, 0);
+    void loadProducts();
 
     return () => {
-      window.clearTimeout(timer);
       requestControllerRef.current?.abort();
     };
   }, [loadProducts]);
 
   useEffect(() => {
     const handleProductsChanged = () => {
+      pageCacheRef.current.clear();
       if (page !== 1 && sort === "NEWEST") {
         setPage(1);
         return;
@@ -632,6 +655,7 @@ export default function ProductsTable() {
   }
 
   const handleProductChanged = useCallback((change: { id: string; action: "update" | "delete"; product?: Partial<Product> }) => {
+    pageCacheRef.current.clear();
     if (change.action === "delete") {
       setProducts((current) => current.filter((item) => item.id !== change.id));
       setSelectedIds((current) => { const next = new Set(current); next.delete(change.id); return next; });

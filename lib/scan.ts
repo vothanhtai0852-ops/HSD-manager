@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { verifySessionToken } from "@/lib/session";
 import { supabaseServer } from "@/lib/supabase-server";
+import { getCachedUserById } from "@/lib/server-data-cache";
 
 export type ScanActor = {
   id: string;
@@ -45,9 +46,10 @@ export async function getScanActor(): Promise<
   const session = await verifySessionToken(token);
   if (!session) return { actor: null, error: NextResponse.json({ error: "Phiên đăng nhập không hợp lệ." }, { status: 401 }) };
 
-  const { data, error } = await supabaseServer.from("users")
-    .select("id, username, role, active").eq("id", session.userId).maybeSingle();
-  if (error) {
+  let data = null;
+  try {
+    data = await getCachedUserById(session.userId);
+  } catch (error) {
     console.error("SCAN_ACTOR_ERROR", error);
     return { actor: null, error: NextResponse.json({ error: "Không thể xác minh tài khoản." }, { status: 500 }) };
   }

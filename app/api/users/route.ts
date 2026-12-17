@@ -4,6 +4,11 @@ import bcrypt from "bcryptjs";
 
 import { supabaseServer } from "@/lib/supabase-server";
 import { verifySessionToken } from "@/lib/session";
+import {
+  getCachedUserById,
+  getCachedUsersList,
+  invalidateUserCaches,
+} from "@/lib/server-data-cache";
 
 // ======================================================
 // TYPES
@@ -12,8 +17,7 @@ import { verifySessionToken } from "@/lib/session";
 type UserRole =
   | "ADMIN"
   | "MANAGER"
-  | "USER"
-  | "WAREHOUSE";
+  | "USER";
 
 type CurrentUser = {
   id: string;
@@ -101,23 +105,10 @@ async function getCurrentUser(): Promise<
     };
   }
 
-  const {
-    data: currentUser,
-    error: userError,
-  } = await supabaseServer
-    .from("users")
-    .select(
-      `
-        id,
-        username,
-        role,
-        active
-      `
-    )
-    .eq("id", session.userId)
-    .maybeSingle();
-
-  if (userError) {
+  let currentUser = null;
+  try {
+    currentUser = await getCachedUserById(session.userId);
+  } catch (userError) {
     console.error(
       "USERS_CURRENT_USER_ERROR:",
       userError
@@ -218,339 +209,234 @@ export async function GET() {
     const currentUser =
       auth.user;
 
-    let users: UserRow[] = [];
-
-    // ==================================================
-    // ADMIN
-    // Xem toàn bộ tài khoản
-    // ==================================================
-
-    if (
-      currentUser.role === "ADMIN"
-    ) {
-      const {
-        data,
-        error,
-      } = await supabaseServer
-        .from("users")
-        .select(
-          `
-            id,
-            username,
-            role,
-            active,
-            auth_mode,
-            parent_id,
-            display_name,
-            created_at,
-            updated_at
-          `
-        )
-        .order("username", {
-          ascending: true,
-        });
-
-      if (error) {
-        console.error(
-          "USERS_LIST_ADMIN_ERROR:",
-          error
-        );
-
-        return NextResponse.json(
-          {
-            error:
-              "Không thể tải danh sách tài khoản.",
-          },
-          {
-            status: 500,
-          }
-        );
-      }
-
-      users =
-        (data ?? []) as UserRow[];
-    }
-
-    // ==================================================
-    // MANAGER
-    // Xem bản thân + USER trực thuộc
-    // ==================================================
-
-    if (
-      currentUser.role ===
-      "MANAGER"
-    ) {
-      const [employeeResult, selfResult] = await Promise.all([
-        supabaseServer
-          .from("users")
-          .select(`
-            id,
-            username,
-            role,
-            active,
-            auth_mode,
-            parent_id,
-            display_name,
-            created_at,
-            updated_at
-          `)
-          .eq("parent_id", currentUser.id)
-          .eq("role", "USER")
-          .eq("active", true)
-          .order("username", { ascending: true }),
-        supabaseServer
-          .from("users")
-          .select(`
-            id,
-            username,
-            role,
-            active,
-            auth_mode,
-            parent_id,
-            display_name,
-            created_at,
-            updated_at
-          `)
-          .eq("id", currentUser.id)
-          .single(),
-      ]);
-
-      if (employeeResult.error) {
-        console.error("USERS_LIST_MANAGER_ERROR:", employeeResult.error);
-        return NextResponse.json(
-          { error: "Không thể tải danh sách nhân viên." },
-          { status: 500 }
-        );
-      }
-
-      if (selfResult.error) {
-        console.error("USERS_MANAGER_SELF_ERROR:", selfResult.error);
-        return NextResponse.json(
-          { error: "Không thể tải thông tin tài khoản." },
-          { status: 500 }
-        );
-      }
-
-      users = [
-        selfResult.data as UserRow,
-        ...((employeeResult.data ?? []) as UserRow[]),
-      ];
-    }
-
-    // ==================================================
-    // USER
-    // Chỉ xem chính mình
-    // ==================================================
-
-    if (
-      currentUser.role === "USER"
-    ) {
-      const {
-        data,
-        error,
-      } = await supabaseServer
-        .from("users")
-        .select(
-          `
-            id,
-            username,
-            role,
-            active,
-            auth_mode,
-            parent_id,
-            display_name,
-            created_at,
-            updated_at
-          `
-        )
-        .eq(
-          "id",
-          currentUser.id
-        )
-        .single();
-
-      if (error) {
-        console.error(
-          "USERS_LIST_USER_ERROR:",
-          error
-        );
-
-        return NextResponse.json(
-          {
-            error:
-              "Không thể tải thông tin tài khoản.",
-          },
-          {
-            status: 500,
-          }
-        );
-      }
-
-      users = [
-        data as UserRow,
-      ];
-    }
-
-    // ==================================================
-    // EMAILS + PARENTS
-    // Independent lookups run in parallel to reduce module load latency.
-    // ==================================================
-
-    const userIds = users.map((user) => user.id);
-    const parentIds = [
-      ...new Set(
-        users
-          .map((user) => user.parent_id)
-          .filter((value): value is string => Boolean(value))
-      ),
-    ];
-
-    const usersById = new Map(users.map((user) => [user.id, user]));
-    const missingParentIds = parentIds.filter((id) => !usersById.has(id));
+    const scopeKey = `${currentUser.role}:${currentUser.role === "ADMIN" ? "ALL" : currentUser.id}`;
     const relationsStartedAt = performance.now();
 
-    const [emailResult, parentResult] = await Promise.all([
-      userIds.length > 0
-        ? supabaseServer
+    const { data: result, cacheHit } = await getCachedUsersList(scopeKey, async () => {
+      let users: UserRow[] = [];
+      let prefetchedEmails: UserEmailRow[] | null = null;
+
+      if (currentUser.role === "ADMIN") {
+        const [usersRes, emailsRes] = await Promise.all([
+          supabaseServer
+            .from("users")
+            .select(
+              `
+                id,
+                username,
+                role,
+                active,
+                auth_mode,
+                parent_id,
+                display_name,
+                created_at,
+                updated_at
+              `
+            )
+            .order("username", { ascending: true }),
+          supabaseServer
             .from("user_emails")
             .select("id, user_id, email, active, is_primary")
-            .in("user_id", userIds)
-            .order("is_primary", { ascending: false })
-        : Promise.resolve({ data: [], error: null }),
-      missingParentIds.length > 0
-        ? supabaseServer
+            .order("is_primary", { ascending: false }),
+        ]);
+
+        if (usersRes.error) {
+          console.error("USERS_LIST_ADMIN_ERROR:", usersRes.error);
+          throw new Error("Không thể tải danh sách tài khoản.");
+        }
+        if (emailsRes.error) {
+          console.error("USERS_EMAILS_ERROR:", emailsRes.error);
+          throw new Error("Không thể tải email tài khoản.");
+        }
+
+        users = (usersRes.data ?? []) as UserRow[];
+        prefetchedEmails = (emailsRes.data ?? []) as UserEmailRow[];
+      } else if (currentUser.role === "MANAGER") {
+        const [employeeResult, selfResult] = await Promise.all([
+          supabaseServer
             .from("users")
-            .select("id, username, display_name")
-            .in("id", missingParentIds)
-        : Promise.resolve({ data: [], error: null }),
-    ]);
+            .select(`
+              id,
+              username,
+              role,
+              active,
+              auth_mode,
+              parent_id,
+              display_name,
+              created_at,
+              updated_at
+            `)
+            .eq("parent_id", currentUser.id)
+            .eq("role", "USER")
+            .eq("active", true)
+            .order("username", { ascending: true }),
+          supabaseServer
+            .from("users")
+            .select(`
+              id,
+              username,
+              role,
+              active,
+              auth_mode,
+              parent_id,
+              display_name,
+              created_at,
+              updated_at
+            `)
+            .eq("id", currentUser.id)
+            .single(),
+        ]);
 
-    if (emailResult.error) {
-      console.error("USERS_EMAILS_ERROR:", emailResult.error);
-      return NextResponse.json(
-        { error: "Không thể tải email tài khoản." },
-        { status: 500 }
-      );
-    }
+        if (employeeResult.error) {
+          console.error("USERS_LIST_MANAGER_ERROR:", employeeResult.error);
+          throw new Error("Không thể tải danh sách nhân viên.");
+        }
 
-    if (parentResult.error) {
-      console.error("USERS_PARENTS_ERROR:", parentResult.error);
-      return NextResponse.json(
-        { error: "Không thể tải thông tin quản lý." },
-        { status: 500 }
-      );
-    }
+        if (selfResult.error) {
+          console.error("USERS_MANAGER_SELF_ERROR:", selfResult.error);
+          throw new Error("Không thể tải thông tin tài khoản.");
+        }
 
-    const emails = (emailResult.data ?? []) as UserEmailRow[];
-    const emailsByUserId = new Map<string, UserEmailRow[]>();
-    for (const email of emails) {
-      const rows = emailsByUserId.get(email.user_id) ?? [];
-      rows.push(email);
-      emailsByUserId.set(email.user_id, rows);
-    }
+        users = [
+          selfResult.data as UserRow,
+          ...((employeeResult.data ?? []) as UserRow[]),
+        ];
+      } else {
+        const { data, error } = await supabaseServer
+          .from("users")
+          .select(
+            `
+              id,
+              username,
+              role,
+              active,
+              auth_mode,
+              parent_id,
+              display_name,
+              created_at,
+              updated_at
+            `
+          )
+          .eq("id", currentUser.id)
+          .single();
 
-    const parentMap = new Map<
-      string,
-      { username: string; display_name: string | null }
-    >();
+        if (error) {
+          console.error("USERS_LIST_USER_ERROR:", error);
+          throw new Error("Không thể tải thông tin tài khoản.");
+        }
 
-    for (const user of usersById.values()) {
-      parentMap.set(user.id, {
-        username: user.username,
-        display_name: user.display_name,
-      });
-    }
+        users = [data as UserRow];
+      }
 
-    for (const parent of parentResult.data ?? []) {
-      parentMap.set(parent.id, {
-        username: parent.username,
-        display_name: parent.display_name,
-      });
-    }
+      const userIds = users.map((user) => user.id);
+      const parentIds = [
+        ...new Set(
+          users
+            .map((user) => user.parent_id)
+            .filter((value): value is string => Boolean(value))
+        ),
+      ];
 
-    // ==================================================
-    // RESPONSE DATA
-    // ==================================================
+      const usersById = new Map(users.map((user) => [user.id, user]));
+      const missingParentIds = parentIds.filter((id) => !usersById.has(id));
 
-    const result =
-      users.map((user) => {
+      const [emailResult, parentResult] = await Promise.all([
+        prefetchedEmails !== null
+          ? Promise.resolve({ data: prefetchedEmails, error: null })
+          : userIds.length > 0
+            ? supabaseServer
+                .from("user_emails")
+                .select("id, user_id, email, active, is_primary")
+                .in("user_id", userIds)
+                .order("is_primary", { ascending: false })
+            : Promise.resolve({ data: [], error: null }),
+        missingParentIds.length > 0
+          ? supabaseServer
+              .from("users")
+              .select("id, username, display_name")
+              .in("id", missingParentIds)
+          : Promise.resolve({ data: [], error: null }),
+      ]);
+
+      if (emailResult.error) {
+        console.error("USERS_EMAILS_ERROR:", emailResult.error);
+        throw new Error("Không thể tải email tài khoản.");
+      }
+
+      if (parentResult.error) {
+        console.error("USERS_PARENTS_ERROR:", parentResult.error);
+        throw new Error("Không thể tải thông tin quản lý.");
+      }
+
+      const emails = (emailResult.data ?? []) as UserEmailRow[];
+      const emailsByUserId = new Map<string, UserEmailRow[]>();
+      for (const email of emails) {
+        const rows = emailsByUserId.get(email.user_id) ?? [];
+        rows.push(email);
+        emailsByUserId.set(email.user_id, rows);
+      }
+
+      const parentMap = new Map<
+        string,
+        { username: string; display_name: string | null }
+      >();
+
+      for (const user of usersById.values()) {
+        parentMap.set(user.id, {
+          username: user.username,
+          display_name: user.display_name,
+        });
+      }
+
+      for (const parent of parentResult.data ?? []) {
+        parentMap.set(parent.id, {
+          username: parent.username,
+          display_name: parent.display_name,
+        });
+      }
+
+      return users.map((user) => {
         const userEmails = emailsByUserId.get(user.id) ?? [];
-
-        const parent =
-          user.parent_id
-            ? parentMap.get(
-                user.parent_id
-              ) ?? null
-            : null;
+        const parent = user.parent_id
+          ? parentMap.get(user.parent_id) ?? null
+          : null;
 
         return {
           id: user.id,
-
-          username:
-            user.username,
-
-          displayName:
-            user.display_name,
-
-          role:
-            user.role,
-
-          active:
-            user.active,
-
-          authMode:
-            user.auth_mode,
-
-          parentId:
-            user.parent_id,
-
+          username: user.username,
+          displayName: user.display_name,
+          role: user.role,
+          active: user.active,
+          authMode: user.auth_mode,
+          parentId: user.parent_id,
           parent,
-
-          emails:
-            userEmails.map(
-              (email) => ({
-                id: email.id,
-
-                email:
-                  email.email,
-
-                active:
-                  email.active,
-
-                isPrimary:
-                  email.is_primary,
-              })
-            ),
-
-          createdAt:
-            user.created_at,
-
-          updatedAt:
-            user.updated_at,
+          emails: userEmails.map((email) => ({
+            id: email.id,
+            email: email.email,
+            active: email.active,
+            isPrimary: email.is_primary,
+          })),
+          createdAt: user.created_at,
+          updatedAt: user.updated_at,
         };
       });
+    });
 
     return NextResponse.json({
       success: true,
 
       currentUser: {
-        id:
-          currentUser.id,
-
-        username:
-          currentUser.username,
-
-        role:
-          currentUser.role,
+        id: currentUser.id,
+        username: currentUser.username,
+        role: currentUser.role,
       },
 
-      canCreateUsers:
-        currentUser.role ===
-        "ADMIN",
+      canCreateUsers: currentUser.role === "ADMIN",
 
       users: result,
     }, {
       headers: {
+        "X-Users-Cache": cacheHit ? "hit" : "miss",
         "Server-Timing":
           `auth;dur=${authDurationMs.toFixed(1)}, relations;dur=${(performance.now() - relationsStartedAt).toFixed(1)}, total;dur=${(performance.now() - requestStartedAt).toFixed(1)}`,
       },
@@ -632,6 +518,7 @@ export async function POST(
       normalizeText(
         body.email
       ).toLowerCase();
+    const hasEmail = email.length > 0;
 
     const password =
       typeof body.password ===
@@ -694,8 +581,7 @@ export async function POST(
     if (
       role !== "ADMIN" &&
       role !== "MANAGER" &&
-      role !== "USER" &&
-      role !== "WAREHOUSE"
+      role !== "USER"
     ) {
       return NextResponse.json(
         {
@@ -712,10 +598,7 @@ export async function POST(
     // VALIDATE EMAIL
     // ==================================================
 
-    if (
-      !email ||
-      !isValidEmail(email)
-    ) {
+    if (hasEmail && !isValidEmail(email)) {
       return NextResponse.json(
         {
           error:
@@ -796,17 +679,9 @@ export async function POST(
     // CHECK EMAIL
     // ==================================================
 
-    const {
-      data: existingEmail,
-      error: existingEmailError,
-    } = await supabaseServer
-      .from("user_emails")
-      .select("id")
-      .ilike(
-        "email",
-        email
-      )
-      .maybeSingle();
+    const { data: existingEmail, error: existingEmailError } = hasEmail
+      ? await supabaseServer.from("user_emails").select("id").ilike("email", email).maybeSingle()
+      : { data: null, error: null };
 
     if (
       existingEmailError
@@ -990,30 +865,9 @@ export async function POST(
     // CREATE PRIMARY EMAIL
     // ==================================================
 
-    const {
-      data: newEmail,
-      error: createEmailError,
-    } = await supabaseServer
-      .from("user_emails")
-      .insert({
-        user_id:
-          newUser.id,
-
-        email,
-
-        active: true,
-
-        is_primary: true,
-      })
-      .select(
-        `
-          id,
-          email,
-          active,
-          is_primary
-        `
-      )
-      .single();
+    const { data: newEmail, error: createEmailError } = hasEmail
+      ? await supabaseServer.from("user_emails").insert({ user_id: newUser.id, email, active: true, is_primary: true }).select("id, email, active, is_primary").single()
+      : { data: null, error: null };
 
     if (createEmailError) {
       console.error(
@@ -1052,6 +906,8 @@ export async function POST(
       );
     }
 
+    invalidateUserCaches();
+
     // ==================================================
     // RESPONSE
     // ==================================================
@@ -1085,19 +941,12 @@ export async function POST(
           parentId:
             newUser.parent_id,
 
-          email: {
-            id:
-              newEmail.id,
-
-            email:
-              newEmail.email,
-
-            active:
-              newEmail.active,
-
-            isPrimary:
-              newEmail.is_primary,
-          },
+          email: newEmail ? {
+            id: newEmail.id,
+            email: newEmail.email,
+            active: newEmail.active,
+            isPrimary: newEmail.is_primary,
+          } : null,
         },
       },
       {

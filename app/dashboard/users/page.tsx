@@ -2,7 +2,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
 import { verifySessionToken } from "@/lib/session";
-import { supabaseServer } from "@/lib/supabase-server";
+import { getCachedUserById } from "@/lib/server-data-cache";
 
 import UserManagement from "./UserManagement";
 import ModuleMenu from "../ModuleMenu";
@@ -21,21 +21,14 @@ export default async function UsersPage() {
     redirect("/login");
   }
 
-  const { data: user, error } = await supabaseServer
-    .from("users")
-    .select(
-      `
-        id,
-        username,
-        display_name,
-        role,
-        active
-      `
-    )
-    .eq("id", session.userId)
-    .maybeSingle();
+  let user = null;
+  try {
+    user = await getCachedUserById(session.userId);
+  } catch (err) {
+    console.error("USERS_PAGE_USER_ERROR:", err);
+  }
 
-  if (error || !user || !user.active) {
+  if (!user || !user.active) {
     redirect("/login");
   }
 

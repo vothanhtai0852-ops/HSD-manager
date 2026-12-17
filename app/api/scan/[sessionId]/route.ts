@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseServer } from "@/lib/supabase-server";
 import { getScanSession, getScanTokenActor, getScanActor, isUuid } from "@/lib/scan";
+import { getCachedUserById } from "@/lib/server-data-cache";
 
 // This route must expose GET (session detail) and PATCH (complete session).
 // Force a server-rendered, uncached route so deployments do not reuse stale handlers.
@@ -24,19 +25,22 @@ export async function GET(_request: NextRequest, context: Context) {
   }
 
   try {
-    const [currentUserResult, access] = await Promise.all([
-      supabaseServer.from("users").select("id, role, active")
-        .eq("id", auth.actor.id).maybeSingle(),
+    const [currentUser, access, itemsResult] = await Promise.all([
+      getCachedUserById(auth.actor.id),
       getScanSession(auth.actor, sessionId),
+      supabaseServer
+        .from("scan_items")
+        .select(
+          "id, product_code, product_name, quantity, note, location_note, created_at, updated_at"
+        )
+        .eq("session_id", sessionId)
+        .order("created_at", { ascending: false }),
     ]);
 
-    if (currentUserResult.error) {
-      throw currentUserResult.error;
-    }
-    if (!currentUserResult.data?.active) {
+    if (!currentUser?.active) {
       return NextResponse.json({ error: "Tài khoản không hoạt động." }, { status: 401 });
     }
-    if (currentUserResult.data.role !== auth.actor.role) {
+    if (currentUser.role !== auth.actor.role) {
       return NextResponse.json({ error: "Quyền tài khoản đã thay đổi. Hãy đăng nhập lại." }, { status: 401 });
     }
 
@@ -54,20 +58,12 @@ export async function GET(_request: NextRequest, context: Context) {
       );
     }
 
-    const { data, error } = await supabaseServer
-      .from("scan_items")
-      .select(
-        "id, product_code, product_name, quantity, note, location_note, created_at, updated_at"
-      )
-      .eq("session_id", sessionId)
-      .order("created_at", { ascending: false });
-
-    if (error) throw error;
+    if (itemsResult.error) throw itemsResult.error;
 
     return NextResponse.json(
       {
         session: access.session,
-        items: data || [],
+        items: itemsResult.data || [],
       },
       {
         headers: { "Cache-Control": "private, no-store" },

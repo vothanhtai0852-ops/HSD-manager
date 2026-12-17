@@ -90,7 +90,7 @@ export default function ScanBarcodeClient({
 }: {
   username: string;
   userId: string;
-  role: "ADMIN" | "MANAGER" | "USER" | "WAREHOUSE";
+  role: "ADMIN" | "MANAGER" | "USER";
   displayName: string;
 }) {
   const [sessions, setSessions] = useState<ScanSession[]>([]);
@@ -130,6 +130,9 @@ export default function ScanBarcodeClient({
   const locationNoteRef = useRef("");
   const lastCodeRef = useRef("");
   const lastSeenRef = useRef(0);
+  const completedSessionCacheRef = useRef(
+    new Map<string, { session: ScanSession; items: ScanItem[] }>()
+  );
 
   const loadSessions = useCallback(async () => {
     const response = await fetch("/api/scan", { cache: "no-store" });
@@ -154,6 +157,12 @@ export default function ScanBarcodeClient({
   }, []);
 
   const loadSession = useCallback(async (id: string) => {
+    const cachedCompleted = completedSessionCacheRef.current.get(id);
+    if (cachedCompleted) {
+      applySessionSnapshot(cachedCompleted.session, cachedCompleted.items);
+      return;
+    }
+
     const response = await fetch(`/api/scan/${id}`, {
       cache: "no-store",
     });
@@ -166,7 +175,14 @@ export default function ScanBarcodeClient({
       throw new Error(json.error || `Không tải được phiên (HTTP ${response.status}).`);
     }
 
-    applySessionSnapshot(json.session, json.items || []);
+    const nextItems = json.items || [];
+    if (json.session?.status === "COMPLETED") {
+      completedSessionCacheRef.current.set(id, {
+        session: json.session,
+        items: nextItems,
+      });
+    }
+    applySessionSnapshot(json.session, nextItems);
   }, [applySessionSnapshot]);
 
   useEffect(() => {
@@ -240,6 +256,7 @@ export default function ScanBarcodeClient({
         if (cancelled) return;
         applySessionSnapshot(json.session, json.items || []);
         setSessions(json.sessions || [json.session]);
+        void loadSessions().catch(() => {});
       } catch (err) {
         if (!cancelled) {
           setError(
@@ -256,7 +273,7 @@ export default function ScanBarcodeClient({
     return () => {
       cancelled = true;
     };
-  }, [applySessionSnapshot]);
+  }, [applySessionSnapshot, loadSessions]);
 
   const stopCamera = useCallback(() => {
     cameraControlsRef.current?.stop();
@@ -823,6 +840,7 @@ export default function ScanBarcodeClient({
         const json = await readApiResponse(response);
         if (!response.ok) throw new Error(json.error || "Không thể xóa phiên.");
         const remaining = sessions.filter((item) => item.id !== row.id);
+        completedSessionCacheRef.current.delete(row.id);
         setSessions(remaining);
         if (session?.id === row.id) {
           stopCamera();

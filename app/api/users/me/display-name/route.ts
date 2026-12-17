@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { supabaseServer } from "@/lib/supabase-server";
 import { verifySessionToken } from "@/lib/session";
+import { invalidateUserCaches } from "@/lib/server-data-cache";
 
 export async function PATCH(request: Request) {
   try {
@@ -29,6 +30,7 @@ export async function PATCH(request: Request) {
       .select("display_name")
       .single();
     if (error) throw error;
+    invalidateUserCaches(currentUser.id);
     return NextResponse.json({ success: true, message: "Đã cập nhật tên hiển thị.", displayName: data.display_name });
   } catch (error) {
     console.error("UPDATE_DISPLAY_NAME_ERROR:", error);

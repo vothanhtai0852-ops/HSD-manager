@@ -11,6 +11,7 @@ import {
 import {
   verifySessionToken,
 } from "@/lib/session";
+import { invalidateUserCaches } from "@/lib/server-data-cache";
 
 function normalizeUsername(
   value: unknown
@@ -274,6 +275,8 @@ export async function PATCH(
         }
       );
     }
+
+    invalidateUserCaches(currentUser.id);
 
     return NextResponse.json({
       success: true,

@@ -3,8 +3,12 @@ import { cookies } from "next/headers";
 
 import { supabaseServer } from "@/lib/supabase-server";
 import { verifySessionToken } from "@/lib/session";
+import {
+  getCachedUserById,
+  invalidateProductsDatasetCache,
+} from "@/lib/server-data-cache";
 
-type UserRole = "ADMIN" | "MANAGER" | "USER" | "WAREHOUSE";
+type UserRole = "ADMIN" | "MANAGER" | "USER";
 
 type CurrentUser = {
   id: string;
@@ -130,7 +134,7 @@ function canInsertForUser(
     return true;
   }
 
-  if (currentUser.role === "USER" || currentUser.role === "WAREHOUSE") {
+  if (currentUser.role === "USER") {
     return targetUser.id === currentUser.id;
   }
 
@@ -163,20 +167,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const { data: currentUserData, error: currentUserError } =
-      await supabaseServer
-        .from("users")
-        .select("id, username, role, active")
-        .eq("id", session.userId)
-        .maybeSingle();
-
-    if (currentUserError) {
-      console.error("BULK_PRODUCT_USER_ERROR:", currentUserError);
-      return NextResponse.json(
-        { error: "Không thể kiểm tra tài khoản." },
-        { status: 500 }
-      );
-    }
+    const currentUserData = await getCachedUserById(session.userId);
 
     if (!currentUserData || !currentUserData.active) {
       return NextResponse.json(
@@ -446,6 +437,7 @@ export async function POST(request: Request) {
     }
 
     if (insertedProducts.length > 0) {
+      invalidateProductsDatasetCache();
       const historyRows = insertedProducts.map((product) => ({
         actor_user_id: currentUser.id,
         action: "THÊM",

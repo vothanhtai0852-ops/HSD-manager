@@ -20,6 +20,90 @@ type CatalogItem = {
   salePrice: number | null;
 };
 
+type CatalogCacheEntry = {
+  items: CatalogItem[];
+  isComplete: boolean;
+  savedAt: number;
+};
+
+const CATALOG_CACHE_TTL_MS = 120_000;
+const CATALOG_CACHE_MAX_ENTRIES = 150;
+const MAX_SUGGESTIONS_DISPLAY = 10;
+
+function rankCatalogItems(
+  items: CatalogItem[],
+  normalizedQuery: string,
+  limit = MAX_SUGGESTIONS_DISPLAY
+): CatalogItem[] {
+  const exact: CatalogItem[] = [];
+  const prefix: CatalogItem[] = [];
+  const contains: CatalogItem[] = [];
+  const seen = new Set<string>();
+
+  for (const item of items) {
+    if (seen.has(item.id)) continue;
+    const codeLower = item.productCode.trim().toLowerCase();
+    if (!codeLower.includes(normalizedQuery)) continue;
+    seen.add(item.id);
+
+    if (codeLower === normalizedQuery) {
+      exact.push(item);
+    } else if (codeLower.startsWith(normalizedQuery)) {
+      prefix.push(item);
+    } else {
+      contains.push(item);
+    }
+  }
+
+  return [...exact, ...prefix, ...contains].slice(0, limit);
+}
+
+function findLocalCatalogMatch(
+  cache: Map<string, CatalogCacheEntry>,
+  query: string,
+  now: number
+): {
+  items: CatalogItem[];
+  exact: CatalogItem | undefined;
+  isComplete: boolean;
+} {
+  const exactCache = cache.get(query);
+  if (exactCache && now - exactCache.savedAt < CATALOG_CACHE_TTL_MS) {
+    const items = rankCatalogItems(exactCache.items, query);
+    const exact = items.find(
+      (item) => item.productCode.trim().toLowerCase() === query
+    );
+    return { items, exact, isComplete: true };
+  }
+
+  // Nếu đã có kết quả đầy đủ của một chuỗi cha (hasMore = false), lọc ngay trên client.
+  for (const [cachedQuery, entry] of cache.entries()) {
+    if (
+      entry.isComplete &&
+      now - entry.savedAt < CATALOG_CACHE_TTL_MS &&
+      query.includes(cachedQuery)
+    ) {
+      const items = rankCatalogItems(entry.items, query);
+      const exact = items.find(
+        (item) => item.productCode.trim().toLowerCase() === query
+      );
+      return { items, exact, isComplete: true };
+    }
+  }
+
+  const pooled: CatalogItem[] = [];
+  for (const entry of cache.values()) {
+    if (now - entry.savedAt < CATALOG_CACHE_TTL_MS) {
+      pooled.push(...entry.items);
+    }
+  }
+  const items = rankCatalogItems(pooled, query);
+  const exact = items.find(
+    (item) => item.productCode.trim().toLowerCase() === query
+  );
+  return { items, exact, isComplete: false };
+}
+
 export default function AddProductForm() {
   const scanVideoRef = useRef<HTMLVideoElement>(null);
   const scanControlsRef = useRef<{ stop: () => void } | null>(null);
@@ -32,8 +116,9 @@ export default function AddProductForm() {
   const [productSearchDone, setProductSearchDone] = useState(false);
   const [isCodeFocused, setIsCodeFocused] = useState(false);
   const [activeSuggestionIndex, setActiveSuggestionIndex] = useState(0);
-  const catalogCache = useRef(new Map<string, { items: CatalogItem[]; savedAt: number }>());
+  const catalogCache = useRef(new Map<string, CatalogCacheEntry>());
   const selectedCode = useRef("");
+  const warmupRequested = useRef(false);
 
   const [manufactureDate, setManufactureDate] = useState("");
   const [expiryDate, setExpiryDate] = useState("");
@@ -47,6 +132,12 @@ export default function AddProductForm() {
   const [success, setSuccess] = useState("");
 
   useEffect(() => () => scanControlsRef.current?.stop(), []);
+
+  useEffect(() => {
+    if (warmupRequested.current) return;
+    warmupRequested.current = true;
+    void fetch("/api/catalog/search?warmup=1", { cache: "no-store" }).catch(() => {});
+  }, []);
 
   async function toggleProductScan() {
     if (scanControlsRef.current) {
@@ -96,57 +187,44 @@ export default function AddProductForm() {
       return;
     }
 
-    // Microtask giúp cập nhật tức thì mà không render đồng bộ trong effect.
-    queueMicrotask(() => {
-      setProductName("");
-      setProductSearchDone(false);
-      setActiveSuggestionIndex(0);
-    });
-
     if (query.length < 2) {
       queueMicrotask(() => {
+        setProductName("");
         setProductSuggestions([]);
+        setProductSearchDone(false);
         setProductSearchLoading(false);
+        setActiveSuggestionIndex(0);
       });
       return;
     }
 
     const controller = new AbortController();
-    const cached = catalogCache.current.get(query);
-    const now = Date.now();
+    const local = findLocalCatalogMatch(catalogCache.current, query, Date.now());
 
-    // Kết quả đã tải được hiển thị ngay; không đợi debounce hoặc gọi lại API.
-    if (cached && now - cached.savedAt < 120_000) {
-      const exact = cached.items.find(
-        (item) => item.productCode.trim().toLowerCase() === query
-      );
+    // Kết quả đầy đủ đã có trong cache cục bộ: phản hồi tức thì, không gọi API.
+    if (local.isComplete) {
       queueMicrotask(() => {
         if (controller.signal.aborted) return;
-        setProductSuggestions(cached.items);
+        setProductSuggestions(local.items);
+        setProductName(local.exact?.productName || "");
         setProductSearchDone(true);
         setProductSearchLoading(false);
-        if (exact) setProductName(exact.productName || "");
+        setActiveSuggestionIndex(0);
       });
-      return;
+      return () => controller.abort();
     }
 
-    // Tạm lọc ngay dữ liệu gợi ý đã có trong cache trong lúc chờ API.
-    const seen = new Set<string>();
-    const localItems = [...catalogCache.current.values()]
-      .flatMap((entry) => entry.items)
-      .filter((item) => {
-        const code = item.productCode.toLowerCase();
-        if (!code.includes(query) || seen.has(code)) return false;
-        seen.add(code);
-        return true;
-      })
-      .slice(0, 10);
+    // Hiển thị ngay kết quả lọc tạm từ cache trong lúc chờ API phản hồi.
     queueMicrotask(() => {
-      if (!controller.signal.aborted) {
-        setProductSuggestions(localItems);
-        setProductSearchLoading(true);
-      }
+      if (controller.signal.aborted) return;
+      setProductSuggestions(local.items);
+      setProductName(local.exact?.productName || "");
+      setProductSearchDone(false);
+      setProductSearchLoading(true);
+      setActiveSuggestionIndex(0);
     });
+
+    const debounceMs = query.length >= 8 ? 0 : 15;
 
     const timer = window.setTimeout(async () => {
       try {
@@ -157,28 +235,39 @@ export default function AddProductForm() {
         if (!response.ok) throw new Error("Không thể tra cứu mã sản phẩm.");
         const data = await response.json();
         if (controller.signal.aborted) return;
+
         const items: CatalogItem[] = Array.isArray(data.items) ? data.items : [];
-        // Tránh tăng RAM vô hạn khi làm việc nhiều mã trong một phiên.
-        if (catalogCache.current.size >= 100) {
+        const isWarming = Boolean(data.warming);
+        const isComplete = !isWarming && !data.hasMore;
+
+        if (catalogCache.current.size >= CATALOG_CACHE_MAX_ENTRIES) {
           const oldest = catalogCache.current.keys().next().value;
           if (oldest !== undefined) catalogCache.current.delete(oldest);
         }
-        catalogCache.current.set(query, { items, savedAt: Date.now() });
-        setProductSuggestions(items);
-        const exact = items.find(
+        if (!isWarming || items.length > 0) {
+          catalogCache.current.set(query, {
+            items,
+            isComplete,
+            savedAt: Date.now(),
+          });
+        }
+
+        const displayItems = rankCatalogItems(items, query);
+        const exact = displayItems.find(
           (item) => item.productCode.trim().toLowerCase() === query
         );
+
+        setProductSuggestions(displayItems);
         setProductName(exact?.productName || "");
-        setProductSearchDone(true);
+        setProductSearchDone(!isWarming || displayItems.length > 0);
       } catch (err) {
         if (controller.signal.aborted) return;
         console.error("PRODUCT_SEARCH_ERROR:", err);
-        // Giữ gợi ý cục bộ nếu mạng lỗi, không xóa kết quả đang hiển thị.
         setProductSearchDone(false);
       } finally {
         if (!controller.signal.aborted) setProductSearchLoading(false);
       }
-    }, 80);
+    }, debounceMs);
 
     return () => {
       window.clearTimeout(timer);
@@ -329,7 +418,6 @@ export default function AddProductForm() {
               onChange={(event) => {
                 selectedCode.current = "";
                 setProductCode(event.target.value);
-                setProductName("");
               }}
               onFocus={() => setIsCodeFocused(true)}
               onBlur={() => setIsCodeFocused(false)}
