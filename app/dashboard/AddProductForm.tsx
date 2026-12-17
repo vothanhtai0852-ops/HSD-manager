@@ -467,7 +467,10 @@ export default function AddProductForm() {
                     role="option"
                     aria-selected={index === activeSuggestionIndex}
                     type="button"
-                    onPointerDown={(event) => event.preventDefault()}
+                    onPointerDown={(event) => {
+                      event.preventDefault();
+                      if (event.pointerType !== "mouse") selectProduct(item);
+                    }}
                     onClick={() => selectProduct(item)}
                     className={`product-suggestion-item ${index === activeSuggestionIndex ? "is-active" : ""}`}
                   >
