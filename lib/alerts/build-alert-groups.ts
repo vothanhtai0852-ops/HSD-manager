@@ -83,6 +83,7 @@ export type AlertBuildResult = {
   };
 
   groups: AlertGroup[];
+  productsWithoutRecipients: string[];
 };
 
 const PRODUCT_BATCH_SIZE = 1000;
@@ -393,6 +394,8 @@ export async function buildAlertGroups():
       }
     >();
 
+  const productsWithoutRecipients: string[] = [];
+
   let skippedNoOwner = 0;
   let skippedInactiveOwner = 0;
   let skippedNoRecipient = 0;
@@ -517,18 +520,16 @@ export async function buildAlertGroups():
       }
     }
 
-    if (
-      recipients.size ===
-      0
-    ) {
-      skippedNoRecipient += 1;
-      continue;
-    }
-
     dueProducts.set(
       product.id,
       reason
     );
+
+    if (recipients.size === 0) {
+      skippedNoRecipient += 1;
+      productsWithoutRecipients.push(product.id);
+      continue;
+    }
 
     const alertProduct:
       AlertProduct = {
@@ -671,6 +672,8 @@ export async function buildAlertGroups():
 
     groups:
       groupedRecipients,
+
+    productsWithoutRecipients,
   };
 }
 export function filterAlertGroupsByProductIds(

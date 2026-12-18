@@ -866,18 +866,25 @@ export async function GET(request: Request) {
         }
 
         const isTodayProduct = (product: (typeof productsWithStatus)[number]) =>
-          product.status === "CANH_BAO" ||
+          (product.status === "CANH_BAO" &&
+            Boolean(product.expiry_date) &&
+            product.expiry_date! >= vietnamToday) ||
+          (product.status === "DA_BAO" &&
+            Boolean(product.expiry_date) &&
+            product.expiry_date! >= vietnamToday) ||
           product.threshold_date === vietnamToday ||
           product.expiry_date === vietnamToday ||
           alertedProductIds.has(product.id);
 
         const getTodayReason = (product: (typeof productsWithStatus)[number]) =>
-          alertedProductIds.has(product.id)
-            ? "Đã gửi cảnh báo hôm nay"
-            : product.status === "CANH_BAO"
-              ? "Dưới ngưỡng, cần kiểm tra"
-              : product.expiry_date === vietnamToday
-                ? "Hết hạn hôm nay"
+          product.expiry_date === vietnamToday
+            ? "Hết hạn hôm nay"
+            : alertedProductIds.has(product.id)
+              ? "Đã gửi cảnh báo hôm nay"
+              : product.status === "DA_BAO"
+                ? "Đã báo, chờ hết hạn"
+                : product.status === "CANH_BAO"
+                  ? "Dưới ngưỡng, cần kiểm tra"
                 : "Chạm ngưỡng báo date hôm nay";
 
         const todayProductsSummary = productsWithStatus
@@ -1116,20 +1123,27 @@ export async function GET(request: Request) {
     if (requestedSort === "TODAY") {
       filteredProducts = filteredProducts
         .filter((product) =>
-          product.status === "CANH_BAO" ||
+          (product.status === "CANH_BAO" &&
+            Boolean(product.expiry_date) &&
+            product.expiry_date! >= vietnamToday) ||
+          (product.status === "DA_BAO" &&
+            Boolean(product.expiry_date) &&
+            product.expiry_date! >= vietnamToday) ||
           product.threshold_date === vietnamToday ||
           product.expiry_date === vietnamToday ||
           alertedProductIds.has(product.id)
         )
         .map((product) => ({
           ...product,
-          today_reason: alertedProductIds.has(product.id)
-            ? "Đã gửi cảnh báo hôm nay"
-            : product.status === "CANH_BAO"
-              ? "Dưới ngưỡng, cần kiểm tra"
-              : product.expiry_date === vietnamToday
-              ? "Hết hạn hôm nay"
-              : "Chạm ngưỡng báo date hôm nay",
+          today_reason: product.expiry_date === vietnamToday
+            ? "Hết hạn hôm nay"
+            : alertedProductIds.has(product.id)
+              ? "Đã gửi cảnh báo hôm nay"
+              : product.status === "DA_BAO"
+                ? "Đã báo, chờ hết hạn"
+                : product.status === "CANH_BAO"
+                  ? "Dưới ngưỡng, cần kiểm tra"
+                : "Chạm ngưỡng báo date hôm nay",
         }));
     }
 

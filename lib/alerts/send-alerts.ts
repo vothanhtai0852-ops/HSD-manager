@@ -180,13 +180,15 @@ async function sendAlertGroup(
     const candidateProductIds =
       Array.from(
         new Set(
-          alertBuild.groups.flatMap(
-            (group) =>
-              group.products.map(
-                (product) =>
-                  product.id
-              )
-          )
+          [
+            ...alertBuild.groups.flatMap(
+              (group) =>
+                group.products.map(
+                  (product) => product.id
+                )
+            ),
+            ...alertBuild.productsWithoutRecipients,
+          ]
         )
       );
 
@@ -339,6 +341,15 @@ async function sendAlertGroup(
         alertBuild.groups,
         claimedProductIds
       );
+
+    const productsWithRecipients = new Set(
+      claimedGroups.flatMap((group) =>
+        group.products.map((product) => product.id)
+      )
+    );
+    const claimedProductsWithoutRecipients = claimedProductIds.filter(
+      (productId) => !productsWithRecipients.has(productId)
+    );
 
 
     /*
@@ -779,10 +790,14 @@ async function sendAlertGroup(
     let completedCount = 0;
 
 
-    if (
-      completedProductIds.length >
-      0
-    ) {
+    const productIdsToComplete = Array.from(
+      new Set([
+        ...completedProductIds,
+        ...claimedProductsWithoutRecipients,
+      ])
+    );
+
+    if (productIdsToComplete.length > 0) {
       const {
         data: completedRows,
         error: completeError,
@@ -794,7 +809,7 @@ async function sendAlertGroup(
               claimToken,
 
             p_product_ids:
-              completedProductIds,
+              productIdsToComplete,
           }
         );
 
