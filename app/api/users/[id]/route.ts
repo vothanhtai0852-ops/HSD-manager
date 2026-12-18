@@ -42,6 +42,10 @@ function isValidUuid(
   );
 }
 
+function isValidUsername(value: string): boolean {
+  return /^[A-Za-z0-9._-]{2,50}$/.test(value);
+}
+
 
 function normalizeEmail(
   value: unknown
@@ -665,5 +669,129 @@ export async function DELETE(
       { error: "Có lỗi xảy ra khi xóa tài khoản." },
       { status: 500 }
     );
+  }
+}
+
+export async function PATCH(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const auth = await getCurrentUser();
+    if (auth.error) return auth.error;
+
+    if (auth.user.role !== "ADMIN") {
+      return NextResponse.json(
+        { error: "Chỉ ADMIN mới có quyền cập nhật tài khoản." },
+        { status: 403 }
+      );
+    }
+
+    const { id } = await context.params;
+    if (!isValidUuid(id)) {
+      return NextResponse.json(
+        { error: "ID tài khoản không hợp lệ." },
+        { status: 400 }
+      );
+    }
+
+    const body = await request.json();
+    const username = typeof body.username === "string" ? body.username.trim() : "";
+    const displayName = typeof body.displayName === "string" ? body.displayName.trim() || null : null;
+    const role = typeof body.role === "string" ? body.role.trim().toUpperCase() as UserRole : "";
+    const active = body.active;
+    const parentUsername = typeof body.parentUsername === "string" ? body.parentUsername.trim() : "";
+
+    if (!isValidUsername(username)) {
+      return NextResponse.json(
+        { error: "Username không hợp lệ." },
+        { status: 400 }
+      );
+    }
+    if (role !== "ADMIN" && role !== "MANAGER" && role !== "USER") {
+      return NextResponse.json({ error: "Role không hợp lệ." }, { status: 400 });
+    }
+    if (typeof active !== "boolean") {
+      return NextResponse.json({ error: "Trạng thái Active không hợp lệ." }, { status: 400 });
+    }
+    if (id === auth.user.id && !active) {
+      return NextResponse.json({ error: "Không thể vô hiệu hóa tài khoản của chính mình." }, { status: 400 });
+    }
+
+    const { data: existingUser, error: existingUserError } = await supabaseServer
+      .from("users")
+      .select("id")
+      .eq("id", id)
+      .maybeSingle();
+    if (existingUserError) {
+      console.error("UPDATE_USER_TARGET_ERROR:", existingUserError);
+      return NextResponse.json({ error: "Không thể kiểm tra tài khoản." }, { status: 500 });
+    }
+    if (!existingUser) {
+      return NextResponse.json({ error: "Tài khoản không tồn tại." }, { status: 404 });
+    }
+
+    const { data: duplicateUsername, error: usernameError } = await supabaseServer
+      .from("users")
+      .select("id")
+      .ilike("username", username)
+      .neq("id", id)
+      .maybeSingle();
+    if (usernameError) {
+      console.error("UPDATE_USER_USERNAME_CHECK_ERROR:", usernameError);
+      return NextResponse.json({ error: "Không thể kiểm tra Username." }, { status: 500 });
+    }
+    if (duplicateUsername) {
+      return NextResponse.json({ error: "Username đã tồn tại." }, { status: 409 });
+    }
+
+    let parentId: string | null = null;
+    if (role === "USER" && parentUsername) {
+      const { data: parent, error: parentError } = await supabaseServer
+        .from("users")
+        .select("id, role, active")
+        .ilike("username", parentUsername)
+        .maybeSingle();
+      if (parentError) {
+        console.error("UPDATE_USER_PARENT_ERROR:", parentError);
+        return NextResponse.json({ error: "Không thể kiểm tra Manager." }, { status: 500 });
+      }
+      if (!parent || !parent.active || parent.role !== "MANAGER" || parent.id === id) {
+        return NextResponse.json({ error: "Manager không tồn tại hoặc không hợp lệ." }, { status: 400 });
+      }
+      parentId = parent.id;
+    }
+
+    const { data: updatedUser, error: updateError } = await supabaseServer
+      .from("users")
+      .update({
+        username,
+        display_name: displayName,
+        role,
+        active,
+        parent_id: role === "USER" ? parentId : null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", id)
+      .select("id, username, display_name, role, active, parent_id, updated_at")
+      .single();
+
+    if (updateError) {
+      console.error("UPDATE_USER_DATABASE_ERROR:", updateError);
+      return NextResponse.json(
+        { error: updateError.code === "23505" ? "Username đã tồn tại." : "Không thể cập nhật tài khoản." },
+        { status: updateError.code === "23505" ? 409 : 500 }
+      );
+    }
+
+    invalidateUserCaches(id);
+    return NextResponse.json({
+      success: true,
+      message: "Cập nhật tài khoản thành công.",
+      user: updatedUser,
+    });
+  } catch (error) {
+    console.error("UPDATE_USER_ROUTE_ERROR:", error);
+    return NextResponse.json({ error: "Có lỗi xảy ra khi cập nhật tài khoản." }, { status: 500 });
   }
 }
