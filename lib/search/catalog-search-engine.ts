@@ -10,7 +10,6 @@ import {
 } from "./indexeddb-cache";
 import {
   SEARCH_CONFIG,
-  type CatalogIndexMeta,
   type SearchCatalogItem,
   type SearchEngineState,
   type SearchResponse,
@@ -142,46 +141,68 @@ class SharedCatalogSearchEngine {
   }
 
   /**
-   * Starts non-blocking background progressive indexing:
-   * 1. Checks IndexedDB metadata & TTL (5 min).
-   * 2. Hydrates MiniSearch from IndexedDB in batches of 500–1000 if fresh.
-   * 3. Otherwise fetches keyset-paginated batches from server RPC endpoint
-   *    and persists incrementally to IndexedDB without blocking the UI.
+   * Lazily hydrates any previously cached items from local IndexedDB into
+   * MiniSearch WITHOUT downloading the entire 200k-row catalog over the network.
+   * Zero network requests are fired on dashboard load / login.
    */
   public startBackgroundIndexing(): void {
     if (typeof window === "undefined") return;
     this.bindInvalidationEvents();
 
     if (this.indexingPromise) return;
+    if (this.state.status === "ready") return;
 
-    const now = Date.now();
-    if (
-      this.state.status === "ready" &&
-      this.state.lastSyncedAt !== null &&
-      now - this.state.lastSyncedAt < SEARCH_CONFIG.CACHE_TTL_MS
-    ) {
-      return;
-    }
-
-    const run = this.runProgressiveIndexing().finally(() => {
+    const run = this.hydrateFromIndexedDbOnly().finally(() => {
       this.indexingPromise = null;
     });
     this.indexingPromise = run;
   }
 
-  private async fetchRemoteMeta(): Promise<CatalogIndexMeta | null> {
+  private async hydrateFromIndexedDbOnly(): Promise<void> {
+    const startGen = this.generation;
+    const isStale = () => this.generation !== startGen;
+
     try {
-      const res = await fetch("/api/catalog/search?meta=1", {
-        cache: "no-store",
+      const localMeta = await readIndexMeta();
+      if (isStale() || !localMeta) return;
+
+      const now = Date.now();
+      if (now - localMeta.savedAt >= SEARCH_CONFIG.CACHE_TTL_MS) {
+        await clearCatalogCache();
+        return;
+      }
+
+      this.miniSearch = createMiniSearch();
+      this.exactCodeMap.clear();
+      let loaded = 0;
+
+      await readAllCatalogItemsInBatches(
+        SEARCH_CONFIG.INDEX_BATCH_SIZE,
+        async (chunk) => {
+          if (isStale()) return;
+          this.addBatchToMemory(chunk);
+          loaded += chunk.length;
+          this.emitState({
+            loadedCount: loaded,
+            totalCount: localMeta.totalCount || loaded,
+          });
+          await yieldToBrowser();
+        },
+        isStale
+      );
+
+      if (isStale()) return;
+
+      this.emitState({
+        status: loaded > 0 ? "ready" : "idle",
+        loadedCount: loaded,
+        totalCount: loaded,
+        lastSyncedAt: localMeta.savedAt,
+        version: localMeta.version,
+        error: null,
       });
-      if (!res.ok) return null;
-      const data = await res.json();
-      return {
-        totalCount: Number(data.totalCount ?? 0),
-        version: typeof data.version === "string" ? data.version : null,
-      };
     } catch {
-      return null;
+      // Non-fatal: search continues via Supabase pg_trgm RPC
     }
   }
 
@@ -202,161 +223,30 @@ class SharedCatalogSearchEngine {
     }
   }
 
-  private async runProgressiveIndexing(): Promise<void> {
-    const startGen = this.generation;
-    const isStale = () => this.generation !== startGen;
-
-    this.emitState({ status: "loading", error: null });
-
-    try {
-      const [localMeta, remoteMeta] = await Promise.all([
-        readIndexMeta(),
-        this.fetchRemoteMeta(),
-      ]);
-
-      if (isStale()) return;
-
-      const now = Date.now();
-      const cacheIsFresh =
-        localMeta !== null &&
-        localMeta.complete &&
-        now - localMeta.savedAt < SEARCH_CONFIG.CACHE_TTL_MS &&
-        (!remoteMeta ||
-          (remoteMeta.totalCount === localMeta.totalCount &&
-            remoteMeta.version === localMeta.version));
-
-      // Fast path: hydrate MiniSearch progressively from IndexedDB
-      if (cacheIsFresh && localMeta) {
-        this.miniSearch = createMiniSearch();
-        this.exactCodeMap.clear();
-        let loaded = 0;
-
-        await readAllCatalogItemsInBatches(
-          SEARCH_CONFIG.INDEX_BATCH_SIZE,
-          async (chunk) => {
-            if (isStale()) return;
-            this.addBatchToMemory(chunk);
-            loaded += chunk.length;
-            this.emitState({
-              loadedCount: loaded,
-              totalCount: localMeta.totalCount,
-            });
-            await yieldToBrowser();
-          },
-          isStale
-        );
-
-        if (isStale()) return;
-
-        this.emitState({
-          status: "ready",
-          loadedCount: loaded,
-          totalCount: localMeta.totalCount,
-          lastSyncedAt: localMeta.savedAt,
-          version: localMeta.version,
-          error: null,
-        });
-        return;
-      }
-
-      // Fresh build from keyset-paginated server batches (500–1000 rows/batch)
-      await clearCatalogCache();
-      if (isStale()) return;
-
-      this.miniSearch = createMiniSearch();
-      this.exactCodeMap.clear();
-
-      let afterId: string | null = null;
-      let loaded = 0;
-      const totalCount = remoteMeta?.totalCount ?? null;
-      const version = remoteMeta?.version ?? null;
-
-      while (!isStale()) {
-        const params = new URLSearchParams({
-          batch: "1",
-          limit: String(SEARCH_CONFIG.INDEX_BATCH_SIZE),
-        });
-        if (afterId) {
-          params.set("afterId", afterId);
-        }
-
-        const res = await fetch(`/api/catalog/search?${params.toString()}`, {
-          cache: "no-store",
-        });
-        if (!res.ok) {
-          throw new Error("Không thể tải batch dữ liệu chỉ mục.");
-        }
-
-        const payload = await res.json();
-        if (isStale()) return;
-
-        const items: SearchCatalogItem[] = Array.isArray(payload.items)
-          ? payload.items
-          : [];
-
-        if (items.length === 0) {
-          break;
-        }
-
-        this.addBatchToMemory(items);
-        await putCatalogBatch(items);
-
-        loaded += items.length;
-        afterId =
-          typeof payload.nextCursor === "string"
-            ? payload.nextCursor
-            : items[items.length - 1].id;
-
-        this.emitState({
-          loadedCount: loaded,
-          totalCount,
-        });
-
-        await writeIndexMeta({
-          key: "catalog",
-          savedAt: Date.now(),
-          totalCount: totalCount ?? loaded,
-          version,
-          lastCursorId: afterId,
-          complete: false,
-          loadedCount: loaded,
-        });
-
-        if (!payload.hasMore || items.length < SEARCH_CONFIG.INDEX_BATCH_SIZE) {
-          break;
-        }
-
-        await yieldToBrowser();
-      }
-
-      if (isStale()) return;
-
-      const syncedAt = Date.now();
-      await writeIndexMeta({
+  /**
+   * Incrementally indexes records returned from Server RPC into both
+   * in-memory MiniSearch and persistent IndexedDB (5-min TTL).
+   */
+  private persistSearchResults(items: SearchCatalogItem[]): void {
+    if (items.length === 0) return;
+    this.addBatchToMemory(items);
+    const totalLoaded = this.miniSearch.documentCount;
+    this.emitState({
+      loadedCount: totalLoaded,
+      totalCount: totalLoaded,
+      lastSyncedAt: Date.now(),
+    });
+    void putCatalogBatch(items).then(() =>
+      writeIndexMeta({
         key: "catalog",
-        savedAt: syncedAt,
-        totalCount: loaded,
-        version,
-        lastCursorId: afterId,
-        complete: true,
-        loadedCount: loaded,
-      });
-
-      this.emitState({
-        status: "ready",
-        loadedCount: loaded,
-        totalCount: loaded,
-        lastSyncedAt: syncedAt,
-        version,
-        error: null,
-      });
-    } catch (err) {
-      if (isStale()) return;
-      this.emitState({
-        status: "error",
-        error: err instanceof Error ? err.message : "Lỗi xây dựng chỉ mục.",
-      });
-    }
+        savedAt: Date.now(),
+        totalCount: totalLoaded,
+        version: this.state.version,
+        lastCursorId: null,
+        complete: false,
+        loadedCount: totalLoaded,
+      })
+    );
   }
 
   /**
@@ -486,10 +376,10 @@ class SharedCatalogSearchEngine {
       };
     }
 
-    // 1. Prioritize Local Search when index is ready
+    // 1. Prioritize Local Search only when full index is marked ready
     if (!options?.forceServer) {
       const localResult = this.searchLocal(query, limit);
-      if (localResult !== null) {
+      if (localResult !== null && localResult.items.length > 0) {
         return localResult;
       }
     }
@@ -539,6 +429,7 @@ class SharedCatalogSearchEngine {
       hasMore,
       savedAt: Date.now(),
     });
+    this.persistSearchResults(items);
 
     const ranked = rankExactAndPrefix(items, query, limit);
     return {
