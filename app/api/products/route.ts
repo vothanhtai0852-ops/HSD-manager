@@ -8,7 +8,11 @@ import { supabaseServer } from "@/lib/supabase-server";
 
 import { verifySessionToken } from "@/lib/session";
 
-import { getProductStatus, calculateThresholdDate } from "@/lib/product-status";
+import {
+  getProductStatus,
+  calculateThresholdDate,
+  evaluateTodayNotification,
+} from "@/lib/product-status";
 import {
   getCachedAlertConfigs,
   getCachedProductsDataset,
@@ -865,34 +869,28 @@ export async function GET(request: Request) {
           );
         }
 
-        const isTodayProduct = (product: (typeof productsWithStatus)[number]) =>
-          (product.status === "CANH_BAO" &&
-            Boolean(product.expiry_date) &&
-            product.expiry_date! >= vietnamToday) ||
-          (product.status === "DA_BAO" &&
-            Boolean(product.expiry_date) &&
-            product.expiry_date! >= vietnamToday) ||
-          product.threshold_date === vietnamToday ||
-          product.expiry_date === vietnamToday ||
-          alertedProductIds.has(product.id);
-
-        const getTodayReason = (product: (typeof productsWithStatus)[number]) =>
-          product.expiry_date === vietnamToday
-            ? "Hết hạn hôm nay"
-            : alertedProductIds.has(product.id)
-              ? "Đã gửi cảnh báo hôm nay"
-              : product.status === "DA_BAO"
-                ? "Đã báo, chờ hết hạn"
-                : product.status === "CANH_BAO"
-                  ? "Dưới ngưỡng, cần kiểm tra"
-                : "Chạm ngưỡng báo date hôm nay";
-
-        const todayProductsSummary = productsWithStatus
-          .filter(isTodayProduct)
-          .map((product) => ({
-            ...product,
-            today_reason: getTodayReason(product),
-          }));
+        const todayProductsSummary: Array<
+          (typeof productsWithStatus)[number] & { today_reason: string }
+        > = [];
+        for (const product of productsWithStatus) {
+          const decision = evaluateTodayNotification(
+            {
+              id: product.id,
+              status: product.status,
+              expiryDate: product.expiry_date,
+              thresholdDate: product.threshold_date,
+              alertSent: product.alert_sent,
+              alertedToday: alertedProductIds.has(product.id),
+            },
+            vietnamToday
+          );
+          if (decision.showInToday && decision.reason) {
+            todayProductsSummary.push({
+              ...product,
+              today_reason: decision.reason,
+            });
+          }
+        }
 
         return {
           filterUsers,
@@ -1121,30 +1119,29 @@ export async function GET(request: Request) {
 
 
     if (requestedSort === "TODAY") {
-      filteredProducts = filteredProducts
-        .filter((product) =>
-          (product.status === "CANH_BAO" &&
-            Boolean(product.expiry_date) &&
-            product.expiry_date! >= vietnamToday) ||
-          (product.status === "DA_BAO" &&
-            Boolean(product.expiry_date) &&
-            product.expiry_date! >= vietnamToday) ||
-          product.threshold_date === vietnamToday ||
-          product.expiry_date === vietnamToday ||
-          alertedProductIds.has(product.id)
-        )
-        .map((product) => ({
-          ...product,
-          today_reason: product.expiry_date === vietnamToday
-            ? "Hết hạn hôm nay"
-            : alertedProductIds.has(product.id)
-              ? "Đã gửi cảnh báo hôm nay"
-              : product.status === "DA_BAO"
-                ? "Đã báo, chờ hết hạn"
-                : product.status === "CANH_BAO"
-                  ? "Dưới ngưỡng, cần kiểm tra"
-                : "Chạm ngưỡng báo date hôm nay",
-        }));
+      const todayFiltered: Array<
+        (typeof filteredProducts)[number] & { today_reason?: string }
+      > = [];
+      for (const product of filteredProducts) {
+        const decision = evaluateTodayNotification(
+          {
+            id: product.id,
+            status: product.status,
+            expiryDate: product.expiry_date,
+            thresholdDate: product.threshold_date,
+            alertSent: product.alert_sent,
+            alertedToday: alertedProductIds.has(product.id),
+          },
+          vietnamToday
+        );
+        if (decision.showInToday && decision.reason) {
+          todayFiltered.push({
+            ...product,
+            today_reason: decision.reason,
+          });
+        }
+      }
+      filteredProducts = todayFiltered;
     }
 
     const todayProductsSummary = includeTodaySummary

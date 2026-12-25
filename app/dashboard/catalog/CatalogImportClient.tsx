@@ -2,6 +2,7 @@
 
 import { useMemo, useRef, useState } from "react";
 import * as XLSX from "xlsx";
+import { notifySearchCacheInvalidated } from "@/lib/search/catalog-search-engine";
 
 type ParsedCatalogRow = {
   rowNumber: number;
@@ -389,6 +390,7 @@ export default function CatalogImportClient({ initialCatalogCount }: Props) {
 
       setCatalogCount(finalCount);
       setUploadedRows(rows.length);
+      notifySearchCacheInvalidated();
       setMessage(
         committed.message || "Cập nhật DATA thành công."
       );

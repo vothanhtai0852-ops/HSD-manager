@@ -25,7 +25,7 @@ const VIETNAM_DATE_FORMATTER = new Intl.DateTimeFormat("en-CA", {
   day: "2-digit",
 });
 
-function getVietnamToday(): string {
+export function getVietnamToday(): string {
   const parts = VIETNAM_DATE_FORMATTER.formatToParts(new Date());
 
   const year = parts.find(
@@ -193,5 +193,83 @@ export function getProductStatus(
   return {
     status: "BINH_THUONG",
     percentRemaining,
+  };
+}
+
+export type TodayNotificationInput = {
+  id: string;
+  status: ProductStatus;
+  expiryDate: string | null;
+  thresholdDate: string | null;
+  alertSent: boolean;
+  alertedToday: boolean;
+};
+
+export type TodayNotificationResult = {
+  showInToday: boolean;
+  reason: string | null;
+};
+
+/**
+ * Determines whether a product belongs in the "Hôm nay" (Today) notification
+ * list and what reason label to show:
+ * - If HSD === today (n): ALWAYS show with "Sản phẩm đã hết hạn sử dụng"
+ *   (even if it was already alerted on an earlier day).
+ * - If an alert was sent TODAY (n): show with "Đã gửi cảnh báo hôm nay".
+ * - If already alerted on a previous day (n-1 or earlier) and HSD !== today:
+ *   do NOT show again on day n / n+1.
+ * - Otherwise show when unalerted and below threshold / hits threshold today.
+ */
+export function evaluateTodayNotification(
+  input: TodayNotificationInput,
+  today = getVietnamToday()
+): TodayNotificationResult {
+  // HSD = n: always re-surface with expired note, even if already reported earlier.
+  if (input.expiryDate && input.expiryDate === today) {
+    return {
+      showInToday: true,
+      reason: "Sản phẩm đã hết hạn sử dụng",
+    };
+  }
+
+  // Sent email today (n): show in today's notification list.
+  if (input.alertedToday) {
+    return {
+      showInToday: true,
+      reason: "Đã gửi cảnh báo hôm nay",
+    };
+  }
+
+  // Already reported on n-1 (or earlier): suppress until HSD === today.
+  if (input.alertSent) {
+    return {
+      showInToday: false,
+      reason: null,
+    };
+  }
+
+  // Unalerted and currently in warning state with future expiry date.
+  if (
+    input.status === "CANH_BAO" &&
+    Boolean(input.expiryDate) &&
+    input.expiryDate! > today
+  ) {
+    return {
+      showInToday: true,
+      reason: "Dưới ngưỡng, cần kiểm tra",
+    };
+  }
+
+  // Unalerted and reaches threshold exactly today.
+  if (input.thresholdDate === today) {
+    return {
+      showInToday: true,
+      reason: "Chạm ngưỡng báo date hôm nay",
+    };
+  }
+
+  return {
+    showInToday: false,
+    reason: null,
   };
 }

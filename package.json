@@ -10,16 +10,17 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.117.2",
+    "@zxing/browser": "^0.1.5",
+    "@zxing/library": "^0.21.3",
     "bcryptjs": "^3.0.3",
     "jose": "^6.2.12",
+    "minisearch": "^7.3.0",
     "next": "16.3.6",
     "nodemailer": "^10.0.12",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "resend": "^6.30.0",
-    "xlsx": "^0.18.5",
-    "@zxing/browser": "^0.1.5",
-    "@zxing/library": "^0.21.3"
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",

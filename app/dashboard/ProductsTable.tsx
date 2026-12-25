@@ -11,6 +11,7 @@ import {
 } from "react";
 import * as XLSX from "xlsx";
 import ProductActions from "./ProductActions";
+import { SEARCH_CONFIG } from "@/lib/search/types";
 
 type ProductStatus =
   | "BINH_THUONG"
@@ -449,6 +450,7 @@ export default function ProductsTable() {
 
   const hasLoadedOnceRef = useRef(false);
   const requestControllerRef = useRef<AbortController | null>(null);
+  const requestSeqRef = useRef(0);
   const pageCacheRef = useRef(
     new Map<string, { data: ProductsResponse; savedAt: number }>()
   );
@@ -492,13 +494,14 @@ export default function ProductsTable() {
     const timer = window.setTimeout(() => {
       setDebouncedSearch(search.trim());
       setPage(1);
-    }, 30);
+    }, SEARCH_CONFIG.DEBOUNCE_MS);
 
     return () => window.clearTimeout(timer);
   }, [search]);
 
   const loadProducts = useCallback(async () => {
     requestControllerRef.current?.abort();
+    const requestId = ++requestSeqRef.current;
 
     const controller = new AbortController();
     requestControllerRef.current = controller;
@@ -550,7 +553,7 @@ export default function ProductsTable() {
         );
       }
 
-      if (controller.signal.aborted) {
+      if (controller.signal.aborted || requestSeqRef.current !== requestId) {
         return;
       }
 
@@ -597,7 +600,7 @@ export default function ProductsTable() {
           : "Không thể tải danh sách sản phẩm."
       );
     } finally {
-      if (requestControllerRef.current === controller) {
+      if (requestControllerRef.current === controller && requestSeqRef.current === requestId) {
         setLoading(false);
         setRefreshing(false);
       }

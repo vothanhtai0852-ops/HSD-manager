@@ -12,97 +12,15 @@ import {
   normalizeVietnamDateInput,
   vietnamDateToIso,
 } from "@/lib/date-utils";
+import { getSharedSearchEngine } from "@/lib/search/catalog-search-engine";
+import {
+  SEARCH_CONFIG,
+  type SearchCatalogItem,
+} from "@/lib/search/types";
 
-type CatalogItem = {
-  id: string;
-  productCode: string;
-  productName: string;
-  salePrice: number | null;
-};
+type CatalogItem = SearchCatalogItem;
 
-type CatalogCacheEntry = {
-  items: CatalogItem[];
-  isComplete: boolean;
-  savedAt: number;
-};
-
-const CATALOG_CACHE_TTL_MS = 120_000;
-const CATALOG_CACHE_MAX_ENTRIES = 150;
 const MAX_SUGGESTIONS_DISPLAY = 10;
-
-function rankCatalogItems(
-  items: CatalogItem[],
-  normalizedQuery: string,
-  limit = MAX_SUGGESTIONS_DISPLAY
-): CatalogItem[] {
-  const exact: CatalogItem[] = [];
-  const prefix: CatalogItem[] = [];
-  const contains: CatalogItem[] = [];
-  const seen = new Set<string>();
-
-  for (const item of items) {
-    if (seen.has(item.id)) continue;
-    const codeLower = item.productCode.trim().toLowerCase();
-    if (!codeLower.includes(normalizedQuery)) continue;
-    seen.add(item.id);
-
-    if (codeLower === normalizedQuery) {
-      exact.push(item);
-    } else if (codeLower.startsWith(normalizedQuery)) {
-      prefix.push(item);
-    } else {
-      contains.push(item);
-    }
-  }
-
-  return [...exact, ...prefix, ...contains].slice(0, limit);
-}
-
-function findLocalCatalogMatch(
-  cache: Map<string, CatalogCacheEntry>,
-  query: string,
-  now: number
-): {
-  items: CatalogItem[];
-  exact: CatalogItem | undefined;
-  isComplete: boolean;
-} {
-  const exactCache = cache.get(query);
-  if (exactCache && now - exactCache.savedAt < CATALOG_CACHE_TTL_MS) {
-    const items = rankCatalogItems(exactCache.items, query);
-    const exact = items.find(
-      (item) => item.productCode.trim().toLowerCase() === query
-    );
-    return { items, exact, isComplete: true };
-  }
-
-  // Nếu đã có kết quả đầy đủ của một chuỗi cha (hasMore = false), lọc ngay trên client.
-  for (const [cachedQuery, entry] of cache.entries()) {
-    if (
-      entry.isComplete &&
-      now - entry.savedAt < CATALOG_CACHE_TTL_MS &&
-      query.includes(cachedQuery)
-    ) {
-      const items = rankCatalogItems(entry.items, query);
-      const exact = items.find(
-        (item) => item.productCode.trim().toLowerCase() === query
-      );
-      return { items, exact, isComplete: true };
-    }
-  }
-
-  const pooled: CatalogItem[] = [];
-  for (const entry of cache.values()) {
-    if (now - entry.savedAt < CATALOG_CACHE_TTL_MS) {
-      pooled.push(...entry.items);
-    }
-  }
-  const items = rankCatalogItems(pooled, query);
-  const exact = items.find(
-    (item) => item.productCode.trim().toLowerCase() === query
-  );
-  return { items, exact, isComplete: false };
-}
 
 export default function AddProductForm() {
   const scanVideoRef = useRef<HTMLVideoElement>(null);
@@ -116,7 +34,7 @@ export default function AddProductForm() {
   const [productSearchDone, setProductSearchDone] = useState(false);
   const [isCodeFocused, setIsCodeFocused] = useState(false);
   const [activeSuggestionIndex, setActiveSuggestionIndex] = useState(0);
-  const catalogCache = useRef(new Map<string, CatalogCacheEntry>());
+  const searchRequestSeq = useRef(0);
   const selectedCode = useRef("");
   const warmupRequested = useRef(false);
 
@@ -136,7 +54,17 @@ export default function AddProductForm() {
   useEffect(() => {
     if (warmupRequested.current) return;
     warmupRequested.current = true;
-    void fetch("/api/catalog/search?warmup=1", { cache: "no-store" }).catch(() => {});
+    // Start progressive background indexing (IndexedDB + MiniSearch)
+    // WITHOUT blocking Dashboard initial render.
+    const schedule = () => {
+      getSharedSearchEngine().startBackgroundIndexing();
+    };
+    if (typeof window.requestIdleCallback === "function") {
+      const handle = window.requestIdleCallback(schedule, { timeout: 1500 });
+      return () => window.cancelIdleCallback(handle);
+    }
+    const timer = globalThis.setTimeout(schedule, 300);
+    return () => globalThis.clearTimeout(timer);
   }, []);
 
   async function toggleProductScan() {
@@ -187,7 +115,8 @@ export default function AddProductForm() {
       return;
     }
 
-    if (query.length < 2) {
+    if (query.length < SEARCH_CONFIG.MIN_QUERY_LENGTH) {
+      searchRequestSeq.current += 1;
       queueMicrotask(() => {
         setProductName("");
         setProductSuggestions([]);
@@ -198,15 +127,20 @@ export default function AddProductForm() {
       return;
     }
 
+    const requestId = ++searchRequestSeq.current;
     const controller = new AbortController();
-    const local = findLocalCatalogMatch(catalogCache.current, query, Date.now());
+    const engine = getSharedSearchEngine();
 
-    // Kết quả đầy đủ đã có trong cache cục bộ: phản hồi tức thì, không gọi API.
-    if (local.isComplete) {
+    // 1. If shared local MiniSearch index is ready, search immediately (target p95 ≤ 30ms).
+    const localHit = engine.searchLocal(query, MAX_SUGGESTIONS_DISPLAY);
+    if (localHit !== null) {
+      const exact = localHit.items.find(
+        (item) => item.productCode.trim().toLowerCase() === query
+      );
       queueMicrotask(() => {
-        if (controller.signal.aborted) return;
-        setProductSuggestions(local.items);
-        setProductName(local.exact?.productName || "");
+        if (controller.signal.aborted || searchRequestSeq.current !== requestId) return;
+        setProductSuggestions(localHit.items);
+        setProductName(exact?.productName || "");
         setProductSearchDone(true);
         setProductSearchLoading(false);
         setActiveSuggestionIndex(0);
@@ -214,60 +148,38 @@ export default function AddProductForm() {
       return () => controller.abort();
     }
 
-    // Hiển thị ngay kết quả lọc tạm từ cache trong lúc chờ API phản hồi.
+    // 2. Index still warming: debounce 120ms and fall back immediately to Server RPC.
     queueMicrotask(() => {
-      if (controller.signal.aborted) return;
-      setProductSuggestions(local.items);
-      setProductName(local.exact?.productName || "");
-      setProductSearchDone(false);
+      if (controller.signal.aborted || searchRequestSeq.current !== requestId) return;
       setProductSearchLoading(true);
-      setActiveSuggestionIndex(0);
+      setProductSearchDone(false);
     });
-
-    const debounceMs = query.length >= 8 ? 0 : 15;
 
     const timer = window.setTimeout(async () => {
       try {
-        const response = await fetch(
-          `/api/catalog/search?q=${encodeURIComponent(query)}`,
-          { signal: controller.signal, cache: "no-store" }
-        );
-        if (!response.ok) throw new Error("Không thể tra cứu mã sản phẩm.");
-        const data = await response.json();
-        if (controller.signal.aborted) return;
+        const result = await engine.search(query, {
+          limit: MAX_SUGGESTIONS_DISPLAY,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted || searchRequestSeq.current !== requestId) return;
 
-        const items: CatalogItem[] = Array.isArray(data.items) ? data.items : [];
-        const isWarming = Boolean(data.warming);
-        const isComplete = !isWarming && !data.hasMore;
-
-        if (catalogCache.current.size >= CATALOG_CACHE_MAX_ENTRIES) {
-          const oldest = catalogCache.current.keys().next().value;
-          if (oldest !== undefined) catalogCache.current.delete(oldest);
-        }
-        if (!isWarming || items.length > 0) {
-          catalogCache.current.set(query, {
-            items,
-            isComplete,
-            savedAt: Date.now(),
-          });
-        }
-
-        const displayItems = rankCatalogItems(items, query);
-        const exact = displayItems.find(
+        const exact = result.items.find(
           (item) => item.productCode.trim().toLowerCase() === query
         );
 
-        setProductSuggestions(displayItems);
+        setProductSuggestions(result.items);
         setProductName(exact?.productName || "");
-        setProductSearchDone(!isWarming || displayItems.length > 0);
+        setProductSearchDone(true);
       } catch (err) {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || searchRequestSeq.current !== requestId) return;
         console.error("PRODUCT_SEARCH_ERROR:", err);
         setProductSearchDone(false);
       } finally {
-        if (!controller.signal.aborted) setProductSearchLoading(false);
+        if (!controller.signal.aborted && searchRequestSeq.current === requestId) {
+          setProductSearchLoading(false);
+        }
       }
-    }, debounceMs);
+    }, SEARCH_CONFIG.DEBOUNCE_MS);
 
     return () => {
       window.clearTimeout(timer);
