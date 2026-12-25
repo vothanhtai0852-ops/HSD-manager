@@ -105,6 +105,7 @@ class SharedCatalogSearchEngine {
   private listeners = new Set<StateListener>();
   private indexingPromise: Promise<void> | null = null;
   private generation = 0;
+  private fullIndexLoaded = false;
   private serverQueryCache = new Map<string, ServerQueryCacheEntry>();
   private broadcastBound = false;
 
@@ -137,7 +138,7 @@ class SharedCatalogSearchEngine {
   }
 
   public isLocalReady(): boolean {
-    return this.state.status === "ready" && this.state.loadedCount > 0;
+    return this.fullIndexLoaded && this.state.loadedCount > 0;
   }
 
   /**
@@ -193,8 +194,9 @@ class SharedCatalogSearchEngine {
 
       if (isStale()) return;
 
+      this.fullIndexLoaded = Boolean(localMeta.complete) && loaded > 0;
       this.emitState({
-        status: loaded > 0 ? "ready" : "idle",
+        status: this.fullIndexLoaded ? "ready" : "idle",
         loadedCount: loaded,
         totalCount: loaded,
         lastSyncedAt: localMeta.savedAt,
@@ -255,6 +257,7 @@ class SharedCatalogSearchEngine {
    */
   public async invalidateAndRefresh(restart = true): Promise<void> {
     this.generation += 1;
+    this.fullIndexLoaded = false;
     this.indexingPromise = null;
     this.miniSearch = createMiniSearch();
     this.exactCodeMap.clear();

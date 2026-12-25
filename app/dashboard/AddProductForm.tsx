@@ -131,9 +131,9 @@ export default function AddProductForm() {
     const controller = new AbortController();
     const engine = getSharedSearchEngine();
 
-    // 1. If shared local MiniSearch index is ready, search immediately (target p95 ≤ 30ms).
+    // 1. If the FULL local index is ready, return instantly (target p95 ≤ 30ms).
     const localHit = engine.searchLocal(query, MAX_SUGGESTIONS_DISPLAY);
-    if (localHit !== null) {
+    if (localHit !== null && localHit.indexProgress.complete) {
       const exact = localHit.items.find(
         (item) => item.productCode.trim().toLowerCase() === query
       );
@@ -148,7 +148,8 @@ export default function AddProductForm() {
       return () => controller.abort();
     }
 
-    // 2. Index still warming: debounce 120ms and fall back immediately to Server RPC.
+    // 2. Partial/cold local index: debounce 120ms and always verify via Server RPC
+    //    so a missing item in a partial mobile IndexedDB cache never shows a false "not found".
     queueMicrotask(() => {
       if (controller.signal.aborted || searchRequestSeq.current !== requestId) return;
       setProductSearchLoading(true);
