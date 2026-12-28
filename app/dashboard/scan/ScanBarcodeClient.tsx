@@ -428,7 +428,8 @@ export default function ScanBarcodeClient({
               );
               if (index < 0) return [item, ...old];
               const next = [...old];
-              next[index] = item;
+              next.splice(index, 1);
+              next.unshift(item);
               return next;
             });
             setEdits((old) => ({
@@ -811,22 +812,51 @@ export default function ScanBarcodeClient({
     });
   }
 
-  async function performNewSession(activeOwnSession?: ScanSession) {
-    if (activeOwnSession) {
-      const response = await fetch(`/api/scan/${activeOwnSession.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "COMPLETE" }),
-      });
-      const json = await readApiResponse(response);
-      if (!response.ok) {
-        throw new Error(json.error || `Không thể đóng phiên hiện tại (HTTP ${response.status}).`);
-      }
-      setSessions((old) => old.map((row) => row.id === json.session.id ? json.session : row));
-    }
-
+  async function performNewSession() {
     stopCamera();
     await createSession();
+  }
+
+  async function reopenSession(row: ScanSession) {
+    const response = await fetch(`/api/scan/${row.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "REOPEN" }),
+    });
+    const json = await readApiResponse(response);
+    if (!response.ok) throw new Error(json.error || "Không thể mở lại phiên.");
+    setSessions((old) => old.map((item) => item.id === row.id ? json.session : item));
+    completedSessionCacheRef.current.delete(row.id);
+    await loadSession(row.id);
+  }
+
+  function deleteCompletedSessions() {
+    const oldSessions = sessions.filter((row) => row.user_id === userId && row.status === "COMPLETED");
+    if (!oldSessions.length) return;
+    setConfirmDialog({
+      title: "Xóa nhanh các phiên đã lưu?",
+      description: `Xóa ${oldSessions.length} phiên đã lưu của tài khoản này cùng toàn bộ sản phẩm bên trong? Không thể khôi phục.`,
+      confirmLabel: "Xóa các phiên đã lưu",
+      danger: true,
+      onConfirm: async () => {
+        for (const row of oldSessions) {
+          const response = await fetch(`/api/scan/${row.id}`, { method: "DELETE" });
+          const json = await readApiResponse(response);
+          if (!response.ok) throw new Error(json.error || `Không xóa được phiên ${dateLabel(row.created_at)}.`);
+          completedSessionCacheRef.current.delete(row.id);
+        }
+        setSessions((old) => old.filter((row) => !oldSessions.some((deleted) => deleted.id === row.id)));
+        if (session && oldSessions.some((row) => row.id === session.id)) {
+          setSession(null);
+          setItems([]);
+          activeSessionIdRef.current = null;
+          const next = sessions.find((row) => !oldSessions.some((deleted) => deleted.id === row.id));
+          if (next) await loadSession(next.id);
+          else await createSession();
+        }
+        setMessage(`Đã xóa ${oldSessions.length} phiên đã lưu.`);
+      },
+    });
   }
 
   function deleteSession(row: ScanSession) {
@@ -856,20 +886,6 @@ export default function ScanBarcodeClient({
   }
 
   function newSession() {
-    const activeOwnSession = sessions.find(
-      (row) => row.user_id === userId && row.status === "DRAFT"
-    );
-
-    if (activeOwnSession) {
-      setConfirmDialog({
-        title: "Tạo phiên kiểm hàng mới?",
-        description: "Phiên đang kiểm sẽ được lưu và khóa trước khi mở phiên mới. Dữ liệu đã quét được giữ lại.",
-        confirmLabel: "Tạo phiên mới",
-        onConfirm: () => performNewSession(activeOwnSession),
-      });
-      return;
-    }
-
     void performNewSession().catch((err) => {
       setError(err instanceof Error ? err.message : "Không thể tạo phiên mới.");
     });
@@ -1044,6 +1060,9 @@ async function downloadExcel() {
                     </div>
                     <span className="scan-session-module-count" aria-label={`${sessions.length} phiên kiểm`}>{sessions.length}</span>
                   </div>
+                  {sessions.some((row) => row.user_id === userId && row.status === "COMPLETED") && (
+                    <button type="button" className="scan-session-module-delete-all" disabled={busy} onClick={deleteCompletedSessions}>Xóa nhanh phiên đã lưu</button>
+                  )}
                   {sessions.length === 0 ? (
                     <p className="scan-session-module-empty">Chưa có phiên kiểm.</p>
                   ) : (
@@ -1066,13 +1085,10 @@ async function downloadExcel() {
                             <small>{row.status === "DRAFT" ? "Đang kiểm" : "Đã lưu"}{session?.id === row.id ? " · ĐANG MỞ" : ""}</small>
                           </button>
                           {row.user_id === userId && (
-                            <button
-                              type="button"
-                              className="scan-session-module-delete"
-                              onClick={() => deleteSession(row)}
-                              disabled={busy}
-                              aria-label={`Xóa phiên ${dateLabel(row.created_at)}`}
-                            >Xóa</button>
+                            <div className="scan-session-module-row-actions">
+                              {row.status === "COMPLETED" && <button type="button" className="scan-session-module-reopen" disabled={busy} onClick={() => reopenSession(row).catch((err) => setError(err.message))}>Mở lại</button>}
+                              <button type="button" className="scan-session-module-delete" onClick={() => deleteSession(row)} disabled={busy} aria-label={`Xóa phiên ${dateLabel(row.created_at)}`}>Xóa</button>
+                            </div>
                           )}
                         </div>
                       ))}

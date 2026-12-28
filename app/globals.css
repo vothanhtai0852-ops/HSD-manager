@@ -1442,6 +1442,9 @@ hr {
 .scan-session-module-select strong { max-width: 100%; overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .scan-session-module-select span, .scan-session-module-select small { color: var(--text-secondary); font-size: 10px; }
 .scan-session-module-delete { flex: 0 0 auto; padding: 7px 10px; border: 1px solid #efb5bc; border-radius: 7px; color: #a51d2d; background: transparent; font-size: 11px; font-weight: 800; }
+.scan-session-module-row-actions { display: flex; flex: 0 0 auto; gap: 5px; }
+.scan-session-module-reopen, .scan-session-module-delete-all { padding: 7px 10px; border: 1px solid var(--border); border-radius: 7px; color: var(--foreground); background: var(--background); font-size: 11px; font-weight: 800; }
+.scan-session-module-delete-all { display: block; margin: 0 12px 8px auto; border-color: #efb5bc; color: #a51d2d; }
 .scan-session-module-empty { padding: 18px; color: var(--text-secondary); text-align: center; font-size: 12px; }
 
 @media (max-width: 760px) {

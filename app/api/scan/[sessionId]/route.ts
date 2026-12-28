@@ -94,7 +94,7 @@ export async function PATCH(request: NextRequest, context: Context) {
 
   const body = await request.json().catch(() => ({}));
 
-  if (body.action !== "COMPLETE") {
+  if (body.action !== "COMPLETE" && body.action !== "REOPEN") {
     return NextResponse.json(
       { error: "Thao tác không hợp lệ." },
       { status: 400 }
@@ -123,6 +123,18 @@ export async function PATCH(request: NextRequest, context: Context) {
         { error: "Chỉ người tạo phiên mới được lưu." },
         { status: 403 }
       );
+    }
+
+    if (body.action === "REOPEN") {
+      if (access.session.status !== "COMPLETED") {
+        return NextResponse.json({ error: "Phiên này đang mở." }, { status: 409 });
+      }
+      const { data, error } = await supabaseServer.from("scan_sessions")
+        .update({ status: "DRAFT", completed_at: null })
+        .eq("id", sessionId).eq("user_id", auth.actor.id).eq("status", "COMPLETED")
+        .select("id, user_id, username_snapshot, status, created_at, completed_at").single();
+      if (error) throw error;
+      return NextResponse.json({ session: data });
     }
 
     if (access.session.status !== "DRAFT") {
