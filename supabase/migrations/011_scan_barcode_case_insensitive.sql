@@ -70,7 +70,7 @@ begin
   values (
     p_session_id, v_product.product_code, v_product.product_name, 1, v_location_note
   )
-  on conflict (session_id, product_code)
+  on conflict on constraint scan_items_session_code_unique
   do update set
     quantity = existing_item.quantity + 1,
     product_name = excluded.product_name,
