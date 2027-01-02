@@ -32,6 +32,18 @@ type ScanQueueItem = {
   sessionId: string;
 };
 
+type PendingScanEntry = {
+  code: string;
+  locationNote: string;
+  count: number;
+};
+
+const normalizeLocationNote = (note: string | null | undefined) =>
+  (note ?? "").trim().toLowerCase();
+
+const makeScanKey = (code: string, locationNote: string | null | undefined) =>
+  `${code.trim().toLowerCase()}\u0000${normalizeLocationNote(locationNote)}`;
+
 type CameraControls = { stop: () => void };
 
 type ScanConfirmDialog = {
@@ -107,7 +119,7 @@ export default function ScanBarcodeClient({
   const [cameraError, setCameraError] = useState("");
   const [cameraOn, setCameraOn] = useState(false);
   const [cameraVisible, setCameraVisible] = useState(false);
-  const [pendingCounts, setPendingCounts] = useState<Record<string, number>>({});
+  const [pendingCounts, setPendingCounts] = useState<Record<string, PendingScanEntry>>({});
   const [manualCode, setManualCode] = useState("");
   const [locationNote, setLocationNote] = useState("");
   const [edits, setEdits] = useState<
@@ -116,7 +128,7 @@ export default function ScanBarcodeClient({
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const manualInputRef = useRef<HTMLInputElement>(null);
-  const pendingCountsRef = useRef<Record<string, number>>({});
+  const pendingCountsRef = useRef<Record<string, PendingScanEntry>>({});
   const activeSessionIdRef = useRef<string | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const cameraControlsRef = useRef<CameraControls | null>(null);
@@ -150,7 +162,9 @@ export default function ScanBarcodeClient({
     activeSessionIdRef.current = nextSession.id;
     setSession(nextSession);
     setItems(nextItems);
-    confirmedQuantitiesRef.current = Object.fromEntries(nextItems.map((item) => [item.product_code, item.quantity]));
+    confirmedQuantitiesRef.current = Object.fromEntries(
+      nextItems.map((item) => [makeScanKey(item.product_code, item.location_note), item.quantity])
+    );
     pendingCountsRef.current = {};
     setPendingCounts({});
     setEdits(Object.fromEntries(nextItems.map((item) => [item.id, { quantity: String(item.quantity) }])));
@@ -215,11 +229,13 @@ export default function ScanBarcodeClient({
     return () => window.clearTimeout(timer);
   }, [message, error]);
 
-  const updatePendingCount = useCallback((code: string, delta: number) => {
+  const updatePendingCount = useCallback((code: string, note: string, delta: number) => {
+    const key = makeScanKey(code, note);
     const next = { ...pendingCountsRef.current };
-    const count = Math.max(0, (next[code] || 0) + delta);
-    if (count === 0) delete next[code];
-    else next[code] = count;
+    const prev = next[key];
+    const count = Math.max(0, (prev?.count || 0) + delta);
+    if (count === 0) delete next[key];
+    else next[key] = { code: prev?.code || code, locationNote: prev?.locationNote ?? note.trim(), count };
     pendingCountsRef.current = next;
     setPendingCounts(next);
     return count;
@@ -417,14 +433,15 @@ export default function ScanBarcodeClient({
           }
 
           const item = json.item as ScanItem;
-          confirmedQuantitiesRef.current[item.product_code] = item.quantity;
-          const remainingForCode = updatePendingCount(nextItem.code, -1);
+          const itemKey = makeScanKey(item.product_code, item.location_note);
+          confirmedQuantitiesRef.current[itemKey] = item.quantity;
+          const remainingForCode = updatePendingCount(nextItem.code, nextItem.locationNote, -1);
           const visibleQuantity = item.quantity + remainingForCode;
 
           if (activeSessionIdRef.current === nextItem.sessionId) {
             setItems((old) => {
               const index = old.findIndex(
-                (row) => row.id === item.id || row.product_code === item.product_code
+                (row) => row.id === item.id || makeScanKey(row.product_code, row.location_note) === itemKey
               );
               if (index < 0) return [item, ...old];
               const next = [...old];
@@ -445,9 +462,10 @@ export default function ScanBarcodeClient({
           }
           playScanSound(true);
         } catch (err) {
-          const remainingForCode = updatePendingCount(nextItem.code, -1);
+          const nextKey = makeScanKey(nextItem.code, nextItem.locationNote);
+          const remainingForCode = updatePendingCount(nextItem.code, nextItem.locationNote, -1);
           const visibleQuantity =
-            (confirmedQuantitiesRef.current[nextItem.code] || 0) + remainingForCode;
+            (confirmedQuantitiesRef.current[nextKey] || 0) + remainingForCode;
           playScanSound(false);
           setMessage("");
           setError(
@@ -472,12 +490,13 @@ export default function ScanBarcodeClient({
         currentSession.user_id !== userId
       ) return;
 
+      const currentLocation = locationNoteRef.current.trim();
       scanQueueRef.current.push({
         code,
-        locationNote: locationNoteRef.current.trim(),
+        locationNote: currentLocation,
         sessionId: currentSession.id,
       });
-      updatePendingCount(code, 1);
+      updatePendingCount(code, currentLocation, 1);
       setError("");
       setMessage(`Đã nhận mã ${code}, đang cập nhật số lượng...`);
       void processScanQueue();
@@ -727,7 +746,7 @@ export default function ScanBarcodeClient({
       throw new Error(json.error || "Không lưu được.");
     }
 
-    confirmedQuantitiesRef.current[item.product_code] = json.item.quantity;
+    confirmedQuantitiesRef.current[makeScanKey(item.product_code, item.location_note)] = json.item.quantity;
     setItems((old) =>
       old.map((row) =>
         row.id === item.id ? json.item : row
@@ -767,7 +786,7 @@ export default function ScanBarcodeClient({
           );
           const json = await readApiResponse(response);
           if (!response.ok) throw new Error(json.error || `Không xóa được (HTTP ${response.status}).`);
-          delete confirmedQuantitiesRef.current[item.product_code];
+          delete confirmedQuantitiesRef.current[makeScanKey(item.product_code, item.location_note)];
           setMessage(`Đã xóa mã ${item.product_code}.`);
         } catch (deleteError) {
           setItems(previousItems);
@@ -969,19 +988,26 @@ async function downloadExcel() {
 
 
   const displayedItems: ScanItem[] = [
-    ...items.map((item) => ({
-      ...item,
-      quantity: item.quantity + (pendingCounts[item.product_code] || 0),
-    })),
+    ...items.map((item) => {
+      const key = makeScanKey(item.product_code, item.location_note);
+      return {
+        ...item,
+        quantity: item.quantity + (pendingCounts[key]?.count || 0),
+      };
+    }),
     ...Object.entries(pendingCounts)
-      .filter(([code, count]) => count > 0 && !items.some((item) => item.product_code === code))
-      .map(([code, count]) => ({
-        id: `pending-${code}`,
-        product_code: code,
+      .filter(
+        ([key, entry]) =>
+          entry.count > 0 &&
+          !items.some((item) => makeScanKey(item.product_code, item.location_note) === key)
+      )
+      .map(([key, entry]) => ({
+        id: `pending-${key}`,
+        product_code: entry.code,
         product_name: "Đang đồng bộ sản phẩm...",
-        quantity: count,
+        quantity: entry.count,
         note: null,
-        location_note: locationNote,
+        location_note: entry.locationNote,
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       })),
@@ -1317,6 +1343,8 @@ async function downloadExcel() {
 
               <tbody>
                 {displayedItems.map((item) => {
+                  const itemKey = makeScanKey(item.product_code, item.location_note);
+                  const pendingForRow = pendingCounts[itemKey]?.count || 0;
                   const edit = edits[item.id] || {
                     quantity: String(item.quantity),
                   };
@@ -1337,13 +1365,13 @@ async function downloadExcel() {
                           max="1000000"
                           step="1"
                           value={
-                            (pendingCounts[item.product_code] || 0) > 0
+                            pendingForRow > 0
                               ? String(item.quantity)
                               : edit.quantity
                           }
                           disabled={
                             item.id.startsWith("pending-") ||
-                            (pendingCounts[item.product_code] || 0) > 0 ||
+                            pendingForRow > 0 ||
                             session?.status !== "DRAFT" ||
                             session.user_id !== userId
                           }
@@ -1378,7 +1406,7 @@ async function downloadExcel() {
                               <button
                                 type="button"
                                 className="scan-delete-button"
-                                disabled={(pendingCounts[item.product_code] || 0) > 0}
+                                disabled={pendingForRow > 0}
                                 onClick={() => deleteItem(item)}
                               >
                                 Xóa
